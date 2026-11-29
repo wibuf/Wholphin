@@ -29,6 +29,11 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import org.jellyfin.sdk.api.client.ApiClient
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.MediaType.Companion.toMediaType
+import org.jellyfin.sdk.model.api.QuickConnectDto
+import org.jellyfin.sdk.api.client.extensions.authenticationApi
+import org.jellyfin.sdk.Jellyfin
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.serializer.toUUIDOrNull
 import timber.log.Timber
@@ -57,6 +62,7 @@ class FailoverService
         private val serverDao: JellyfinServerDao,
         private val navigationManager: NavigationManager,
         private val apiClient: ApiClient,
+        private val jellyfin: Jellyfin,
     ) {
         private val scope = CoroutineScope(SupervisorJob() + WholphinDispatchers.IO)
         private val prefs = context.getSharedPreferences("gooseflix_failover", Context.MODE_PRIVATE)
@@ -260,40 +266,74 @@ class FailoverService
             return BackupLogin(saved.server.url, saved.server.id, user.id, user.accessToken!!)
         }
 
-        /** Asks Scuffed for this user's backup sign-in; a 404 means they have none yet */
+        /**
+         * Gets this user's own sign-in on the backup with Quick Connect, approved by Scuffed: the
+         * accounts are the same on both servers (same name and password, kept in step by
+         * Scuffed), so nobody signs in twice and no password is handled. The app asks the backup
+         * for a code, Scuffed (an admin there) approves it for the user's backup account once
+         * the main-server token proves who they are, and the app finishes the sign-in. A 404
+         * from Scuffed means the user has no backup account yet. A sign-in that still works is
+         * kept.
+         */
         private suspend fun refreshBackupLogin() {
             val current = serverRepository.current.value ?: return
             val token = current.user.accessToken ?: return
-            val url =
+            val backupUrl = BuildConfig.BACKUP_SERVER_URL.takeIf { it.isNotBlank() } ?: return
+            val approveUrl =
                 BuildConfig.SEERR_PROXY_URL
                     .takeIf { it.endsWith("/seerr") }
                     ?.removeSuffix("/seerr")
                     ?.let { "$it/backup-login".toHttpUrlOrNull() } ?: return
             withContext(WholphinDispatchers.IO) {
                 try {
-                    checkClient.newCall(Request.Builder().url(url).header("X-Api-Key", token).build()).execute().use { response ->
-                        when {
-                            response.isSuccessful -> {
-                                val answer = json.decodeFromString<ScuffedBackupLogin>(response.body.string())
-                                val serverId = answer.serverId.toUUIDOrNull()
-                                val userId = answer.userId.toUUIDOrNull()
-                                if (serverId != null && userId != null) {
-                                    prefs
-                                        .edit()
-                                        .putString(KEY_LOGIN_PREFIX + current.user.id, json.encodeToString(BackupLogin(answer.url, serverId, userId, answer.accessToken)))
-                                        .apply()
-                                }
+                    val existing = stored(current.user.id)
+                    if (existing != null && signedIn(existing)) {
+                        prefs.edit().putLong(KEY_LOGIN_AT, System.currentTimeMillis()).apply()
+                        return@withContext
+                    }
+                    val backup = jellyfin.createApi(baseUrl = backupUrl)
+                    val started by backup.authenticationApi.initiateQuickConnect()
+                    val body =
+                        json.encodeToString(QuickConnectApproval(started.code)).toRequestBody("application/json".toMediaType())
+                    val approved =
+                        checkClient
+                            .newCall(Request.Builder().url(approveUrl).header("X-Api-Key", token).post(body).build())
+                            .execute()
+                            .use { response ->
+                                if (response.code == 404) prefs.edit().remove(KEY_LOGIN_PREFIX + current.user.id).apply()
+                                response.isSuccessful
                             }
-
-                            response.code == 404 -> {
-                                prefs.edit().remove(KEY_LOGIN_PREFIX + current.user.id).apply()
-                            }
+                    if (approved) {
+                        val auth by backup.authenticationApi.authenticateWithQuickConnect(QuickConnectDto(secret = started.secret))
+                        val serverId = auth.serverId?.toUUIDOrNull()
+                        val userId = auth.user?.id
+                        val accessToken = auth.accessToken
+                        if (serverId != null && userId != null && accessToken != null) {
+                            prefs
+                                .edit()
+                                .putString(KEY_LOGIN_PREFIX + current.user.id, json.encodeToString(BackupLogin(backupUrl, serverId, userId, accessToken)))
+                                .apply()
+                            Timber.i("Failover: signed in to the backup server")
                         }
                     }
                     prefs.edit().putLong(KEY_LOGIN_AT, System.currentTimeMillis()).apply()
                 } catch (ex: Exception) {
-                    Timber.d(ex, "Failover: couldn't refresh the backup sign-in")
+                    Timber.d(ex, "Failover: couldn't get a backup sign-in")
                 }
+            }
+        }
+
+        /** Whether a saved backup sign-in is still accepted */
+        private fun signedIn(login: BackupLogin): Boolean {
+            val url = login.url.toHttpUrlOrNull()?.newBuilder()?.addPathSegments("Users/Me")?.build() ?: return false
+            val header = "MediaBrowser Token=\"${login.accessToken}\""
+            return try {
+                checkClient.newCall(Request.Builder().url(url).header("Authorization", header).build()).execute().use {
+                    // Only a refusal means the sign-in is gone; a backup that's down keeps it
+                    it.code != 401 && it.code != 403
+                }
+            } catch (ex: IOException) {
+                true
             }
         }
 
@@ -372,13 +412,10 @@ data class BackupLogin(
     val accessToken: String,
 )
 
-/** Scuffed's answer from `GET /api/gooseflix/backup-login` */
+/** What the app sends Scuffed's `POST /api/gooseflix/backup-login`: the backup's Quick Connect code */
 @Serializable
-private data class ScuffedBackupLogin(
-    val url: String,
-    val serverId: String,
-    val userId: String,
-    val accessToken: String,
+private data class QuickConnectApproval(
+    val code: String,
 )
 
 /**
