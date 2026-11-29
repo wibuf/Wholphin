@@ -11,7 +11,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.Response
-import org.jellyfin.sdk.api.client.extensions.itemsApi
+import org.jellyfin.sdk.api.client.extensions.libraryApi
 import org.jellyfin.sdk.model.api.BaseItemDtoQueryResult
 import org.jellyfin.sdk.model.api.ItemSortBy
 import org.jellyfin.sdk.model.api.SortOrder
@@ -71,7 +71,7 @@ class RatingSortRequestHandler(
         if (slice.isEmpty()) {
             return Response(BaseItemDtoQueryResult(emptyList(), order.size, start), 200, emptyMap())
         }
-        val page by api.itemsApi.getItems(
+        val page by api.libraryApi.getItems(
             request.copy(
                 ids = slice,
                 startIndex = null,
@@ -91,7 +91,7 @@ class RatingSortRequestHandler(
     ): List<UUID> =
         mutex.withLock {
             order ?: run {
-                val all by api.itemsApi.getItems(
+                val all by api.libraryApi.getItems(
                     request.copy(
                         startIndex = null,
                         limit = null,

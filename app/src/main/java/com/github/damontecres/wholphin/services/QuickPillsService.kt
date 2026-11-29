@@ -20,9 +20,9 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.jellyfin.sdk.api.client.ApiClient
-import org.jellyfin.sdk.api.client.extensions.itemsApi
+import org.jellyfin.sdk.api.client.extensions.libraryApi
 import org.jellyfin.sdk.api.client.extensions.liveTvApi
-import org.jellyfin.sdk.api.client.extensions.tvShowsApi
+import org.jellyfin.sdk.api.client.extensions.showApi
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
 import org.jellyfin.sdk.model.api.CollectionType
@@ -389,7 +389,7 @@ class QuickPillsService
         ): LibraryMatch? {
             if (onNow.title.isBlank()) return null
             val item =
-                api.itemsApi
+                api.libraryApi
                     .getItems(
                         userId = userId,
                         searchTerm = onNow.title,
@@ -420,7 +420,7 @@ class QuickPillsService
             // The exact episode, when the guide says which one
             val episode =
                 if (item.type == BaseItemKind.SERIES && onNow.season != null && onNow.episode != null) {
-                    api.tvShowsApi
+                    api.showApi
                         .getEpisodes(
                             seriesId = item.id,
                             userId = userId,

@@ -15,7 +15,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.HttpMethod
-import org.jellyfin.sdk.api.client.extensions.userViewsApi
+import org.jellyfin.sdk.api.client.extensions.userViewApi
 import timber.log.Timber
 import java.io.File
 import java.io.IOException
@@ -65,7 +65,7 @@ class MoonbaseGamesService
                         emptyList()
                     } else {
                         val views =
-                            api.userViewsApi
+                            api.userViewApi
                                 .getUserViews(userId = userId)
                                 .content.items
                                 .map { it.id.toString() }
