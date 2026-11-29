@@ -8,6 +8,7 @@ import com.github.damontecres.wholphin.data.MostRecentServerProvider
 import com.github.damontecres.wholphin.data.MostRecentServerSharedPreferences
 import com.github.damontecres.wholphin.data.ServerRepository
 import com.github.damontecres.wholphin.services.SeerrApi
+import com.github.damontecres.wholphin.services.failover.FailoverService
 import com.github.damontecres.wholphin.util.CoroutineContextApiClientFactory
 import com.github.damontecres.wholphin.util.WholphinDispatchers
 import dagger.Module
@@ -97,6 +98,8 @@ object AppModule {
             .Builder()
             .apply {
                 // TODO user agent, timeouts, logging, etc
+                // Fork: tells the failover how requests to the server are going (GooseFlix #1733)
+                if (BuildConfig.GOOSEFLIX) addInterceptor(FailoverService.interceptor)
             }.build()
 
     @AuthOkHttpClient

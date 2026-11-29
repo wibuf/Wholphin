@@ -904,6 +904,15 @@ sealed interface AppPreference<Pref, T> {
                 summary = R.string.send_crash_reports_summary,
             )
 
+        /** Fork (GooseFlix #1733): fail over to the backup server now, to try it */
+        val TestFailover =
+            AppClickablePreference<AppPreferences>(
+                title = R.string.test_failover,
+                summary = R.string.test_failover_summary,
+                getter = { },
+                setter = { prefs, _ -> prefs },
+            )
+
         val SendAppLogs =
             AppClickablePreference<AppPreferences>(
                 title = R.string.send_app_logs,
@@ -1501,6 +1510,7 @@ val advancedPreferences =
                     listOf(
                         AppPreference.QuickConnect,
                         AppPreference.SendAppLogs,
+                        *(if (BuildConfig.GOOSEFLIX) arrayOf(AppPreference.TestFailover) else emptyArray()),
                         AppPreference.SendCrashReports,
                         AppPreference.DebugLogging,
                         AppPreference.ImageDiskCacheSize,

@@ -70,6 +70,7 @@ import com.github.damontecres.wholphin.ui.components.LoadingPage
 import com.github.damontecres.wholphin.ui.launchDefault
 import com.github.damontecres.wholphin.ui.nav.Destination
 import com.github.damontecres.wholphin.ui.nav.HoldBackToHome
+import com.github.damontecres.wholphin.services.failover.FailoverService
 import com.github.damontecres.wholphin.ui.playback.PlayExternalViewModel
 import com.github.damontecres.wholphin.ui.showToast
 import com.github.damontecres.wholphin.ui.theme.WholphinTheme
@@ -146,6 +147,10 @@ class MainActivity : AppCompatActivity() {
     @Inject
     lateinit var userSwitchListener: UserSwitchListener
 
+    // Fork: fails over to the backup server and back (GooseFlix #1733)
+    @Inject
+    lateinit var failoverService: FailoverService
+
     @Inject
     lateinit var tvProviderSchedulerService: TvProviderSchedulerService
 
@@ -187,6 +192,7 @@ class MainActivity : AppCompatActivity() {
         instance = this
         Timber.i("MainActivity.onCreate: savedInstanceState is null=${savedInstanceState == null}")
         lifecycle.addObserver(playbackLifecycleObserver)
+        if (BuildConfig.GOOSEFLIX) failoverService.start()
 
         val backStackStr = savedInstanceState?.getString(KEY_BACK_STACK)
         val restoredBackStack =
@@ -405,6 +411,7 @@ class MainActivity : AppCompatActivity() {
         Timber.d("onResume")
         libretroBridge.onHostResume()
         viewModel.appResume()
+        if (BuildConfig.GOOSEFLIX) failoverService.onAppResumed()
         lifecycleScope.launchDefault {
             screensaverService.pulse()
         }

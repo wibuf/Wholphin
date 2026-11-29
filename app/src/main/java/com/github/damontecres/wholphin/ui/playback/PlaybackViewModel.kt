@@ -54,6 +54,7 @@ import com.github.damontecres.wholphin.services.DeviceProfileService
 import com.github.damontecres.wholphin.services.ImageUrlService
 import com.github.damontecres.wholphin.services.MusicService
 import com.github.damontecres.wholphin.services.NavigationManager
+import com.github.damontecres.wholphin.services.failover.NowPlayingSnapshot
 import com.github.damontecres.wholphin.services.PlayerFactory
 import com.github.damontecres.wholphin.services.PlaylistCreationResult
 import com.github.damontecres.wholphin.services.PlaylistCreator
@@ -593,6 +594,8 @@ class PlaybackViewModel
                 // item is a live stream and leave it selecting sources it does not have
                 val isLiveTv = item.type.isLiveTvStream
                 val base = item.data
+                // Fork: what to resume if the server fails over (GooseFlix #1733)
+                if (BuildConfig.GOOSEFLIX) NowPlayingSnapshot.started(base)
                 liveTvStarted = false
                 // A channel that has already failed to play directly goes straight to the
                 // transcode it ended up needing, rather than failing the same way first

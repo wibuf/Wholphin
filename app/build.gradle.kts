@@ -137,6 +137,11 @@ configure<ApplicationExtension> {
                 ""
             }
         buildConfigField("String", "SEERR_PROXY_URL", "\"$seerrProxyUrl\"")
+        // Fork: the backup Jellyfin server the app fails over to (GooseFlix #1733). Scuffed's
+        // backup-login answer wins; this is where to look for a sign-in saved by hand.
+        val backupServerUrl =
+            if (forkBuild) providers.gradleProperty("forkBackupServerUrl").getOrElse("https://jellybean.grit.bot") else ""
+        buildConfigField("String", "BACKUP_SERVER_URL", "\"$backupServerUrl\"")
     }
 
     signingConfigs {

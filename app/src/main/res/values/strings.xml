@@ -26,6 +26,8 @@
     <string name="continue_watching">Continue watching</string>
     <string name="critic_rating">Critic Rating</string>
     <string name="sort_by_rating">Rating</string>
+    <string name="test_failover">Test backup server</string>
+    <string name="test_failover_summary">Switch to the backup server now; the app comes back by itself once the main server has been fine for five minutes</string>
     <string name="decimal_seconds">%.2f seconds</string>
     <string name="duration_hours_minutes_seconds">%1$dh %2$dm %3$ds</string>
     <string name="duration_hours_minutes">%1$dh %2$dm</string>

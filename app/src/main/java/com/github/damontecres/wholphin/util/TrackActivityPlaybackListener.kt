@@ -1,5 +1,7 @@
 package com.github.damontecres.wholphin.util
 
+import com.github.damontecres.wholphin.BuildConfig
+import com.github.damontecres.wholphin.services.failover.NowPlayingSnapshot
 import androidx.annotation.OptIn
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -132,6 +134,8 @@ class TrackActivityPlaybackListener(
                 if (calcPosition > 0) {
                     val isPaused = withContext(WholphinDispatchers.Main) { !player.isPlaying }
                     Timber.v("saveActivity: itemId=${state.itemId}, pos=$calcPosition")
+                    // Fork: where to resume if the server fails over (GooseFlix #1733)
+                    if (BuildConfig.GOOSEFLIX) NowPlayingSnapshot.position(state.itemId, calcPosition)
                     api.sessionApi.reportPlaybackProgress(
                         PlaybackProgressInfo(
                             itemId = state.itemId,

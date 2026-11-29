@@ -114,5 +114,7 @@ fun ApplicationContent(
                 }
             },
         )
+        // Fork: shows while the app is on the backup server (GooseFlix #1733)
+        if (BuildConfig.GOOSEFLIX) FailoverBanner()
     }
 }

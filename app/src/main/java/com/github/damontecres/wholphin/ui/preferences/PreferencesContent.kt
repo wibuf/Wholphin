@@ -424,6 +424,17 @@ fun PreferencesContent(
                                     )
                                 }
 
+                                AppPreference.TestFailover -> {
+                                    ClickPreference(
+                                        title = stringResource(pref.title),
+                                        onClick = { viewModel.testFailover() },
+                                        modifier = focusModifier,
+                                        summary = pref.summary(context, null),
+                                        onLongClick = {},
+                                        interactionSource = interactionSource,
+                                    )
+                                }
+
                                 AppPreference.SendAppLogs -> {
                                     ClickPreference(
                                         title = stringResource(pref.title),
