@@ -408,7 +408,9 @@ sealed interface AppPreference<Pref, T> {
         fun passOutProtectionMs(steps: Long): Long = (steps * PASS_OUT_STEP_MINUTES).minutes.inWholeMilliseconds
 
         const val MEGA_BIT = 1024 * 1024L
-        const val DEFAULT_BITRATE = 100 * MEGA_BIT
+        /** Upstream's default maximum bitrate */
+        const val UPSTREAM_DEFAULT_BITRATE = 100 * MEGA_BIT
+        val DEFAULT_BITRATE = if (BuildConfig.GOOSEFLIX) GooseFlixDefaults.MAX_BITRATE else UPSTREAM_DEFAULT_BITRATE
         val bitrateValues =
             listOf(
                 500 * 1024L,

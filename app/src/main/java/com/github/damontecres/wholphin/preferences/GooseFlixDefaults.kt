@@ -13,6 +13,12 @@ object GooseFlixDefaults {
 
     const val MAX_ITEMS_PER_ROW = 50
 
+    /**
+     * Maximum streaming bitrate, 5 Mbps (owner, 2026-12-02). Upstream's is 100. TVs that were
+     * still on 100 are moved to 5 once (AppUpgradeHandler); a bitrate someone chose stays.
+     */
+    const val MAX_BITRATE = 5 * AppPreference.MEGA_BIT
+
     /** The server's critic and community scores are hidden: the MDBList ratings replace them */
     val hiddenDisplayToggles =
         setOf(

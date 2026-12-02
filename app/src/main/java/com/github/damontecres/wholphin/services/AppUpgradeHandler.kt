@@ -19,6 +19,7 @@ import com.github.damontecres.wholphin.data.model.JellyfinUser
 import com.github.damontecres.wholphin.data.model.RememberedTab
 import com.github.damontecres.wholphin.data.model.SeriesTrackChoice
 import com.github.damontecres.wholphin.preferences.AppPreference
+import com.github.damontecres.wholphin.preferences.GooseFlixDefaults
 import com.github.damontecres.wholphin.preferences.AppPreferences
 import com.github.damontecres.wholphin.preferences.DisplayToggle
 import com.github.damontecres.wholphin.preferences.ExperimentalPreference
@@ -523,6 +524,18 @@ class AppUpgradeHandler
                         it
                     } else {
                         it.updateInterfacePreferences { addDisplayToggles(DisplayToggle.MDBLIST_MAL) }
+                    }
+                }
+            }
+
+            // Fork-only: the default maximum bitrate is now 5 Mbps (owner, 2026-12-02). TVs still
+            // on upstream's default of 100 Mbps move to it once; a bitrate someone picked stays
+            if (BuildConfig.GOOSEFLIX && previous.isEqualOrBefore(Version.fromString("1.1.2-126-g0"))) {
+                appPreferences.updateData {
+                    if (it.playbackPreferences.maxBitrate == AppPreference.UPSTREAM_DEFAULT_BITRATE) {
+                        it.updatePlaybackPreferences { maxBitrate = GooseFlixDefaults.MAX_BITRATE }
+                    } else {
+                        it
                     }
                 }
             }

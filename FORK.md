@@ -138,7 +138,7 @@ Newest first within each area. The numbers are GooseFlix issues unless they say 
 - **Skip segments on the progress bar** (setting, on by default; Skip settings): the intro, recap, outro, preview and commercials show as coloured stretches on the progress bar (`ui/playback/NextEpisodePreload.kt`, `overlay/SeekBar.kt`).
 - **Skips that reach the end go to the end:** skipping a segment (automatic, the pop-up or the Skip in the controls) also skips the segments right after it that the user auto-skips (eg a preview after the credits), and if less than 10 s would be left it goes to the end of the episode, so the next one starts at once. A post-credits scene still plays (`NextEpisodePreload.skipTargetMs`).
 - **Preload next episode** (experimental, off by default): about a minute before the outro starts (or the end, without one; never in the first half), the player asks Jellyfin how it would play the next episode (no stream opened) and, for a file that plays as it is, reads its first 4 MB, so the server's probing and a sleeping disk or `.strm` source are done before it's needed. How the episode starts is unchanged. Only when the next item would play (auto-play or Next Up), never for live TV. The playback timeline logs `next episode warmed in N ms` (`PlaybackViewModel.watchForPreload`).
-- Defaults: OLED black theme, pause with one press of the centre button.
+- Defaults: OLED black theme, pause with one press of the centre button. Maximum streaming bitrate 5 Mbps (owner, 2026-12-02; upstream 100): TVs still on 100 Mbps move to 5 once on updating from v1.1.2-126 or earlier (`AppUpgradeHandler`), and a bitrate someone picked stays.
 
 ## Upstream
 
