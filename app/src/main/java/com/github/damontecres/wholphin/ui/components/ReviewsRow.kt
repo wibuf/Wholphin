@@ -1,9 +1,17 @@
 package com.github.damontecres.wholphin.ui.components
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontStyle
+import androidx.tv.material3.Border
+import androidx.tv.material3.CardDefaults
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -72,7 +80,6 @@ fun ReviewsRow(
             text = if (total > items.size) "Reviews ($total)" else "Reviews",
             style = MaterialTheme.typography.titleLarge,
             color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.padding(start = 16.dp),
         )
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -109,35 +116,99 @@ private fun ReviewCard(
     hidden: Boolean,
     onClick: () -> Unit,
 ) {
+    val shape = RoundedCornerShape(12.dp)
     Card(
         onClick = onClick,
-        modifier = Modifier.width(380.dp).height(176.dp),
+        shape = CardDefaults.shape(shape),
+        colors =
+            CardDefaults.colors(
+                containerColor = Color.Black.copy(alpha = 0.45f),
+                focusedContainerColor = Color.White.copy(alpha = 0.16f),
+            ),
+        scale = CardDefaults.scale(focusedScale = 1.04f),
+        border =
+            CardDefaults.border(
+                border = Border(BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)), shape = shape),
+                focusedBorder = Border(BorderStroke(2.dp, Color.White.copy(alpha = 0.85f)), shape = shape),
+            ),
+        modifier = Modifier.width(320.dp).height(150.dp),
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.fillMaxSize().padding(14.dp),
+            modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 12.dp),
         ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Pill(text = review.sourceName, color = sourceColor(review.source))
+                Text(
+                    text = review.author?.takeIf { it.isNotBlank() } ?: "Anonymous",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                review.rating?.let { Pill(text = "★ ${formatRating(it)}", color = ratingColor(it)) }
+            }
             Text(
-                text = header(review),
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = if (hidden) "⚠ Spoilers. Select to show" else (review.summary ?: review.text).orEmpty(),
-                style = MaterialTheme.typography.bodyMedium,
+                text = if (hidden) "⚠ Contains spoilers. Select to show" else (review.summary ?: review.text).orEmpty(),
+                style = MaterialTheme.typography.bodySmall,
+                fontStyle = if (hidden) FontStyle.Italic else FontStyle.Normal,
+                color = Color.White.copy(alpha = if (hidden) 0.6f else 0.88f),
                 maxLines = 4,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
             footer(review)?.let {
-                Spacer(Modifier.height(2.dp))
-                Text(text = it, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.55f),
+                    maxLines = 1,
+                )
             }
         }
     }
 }
+
+/** A small coloured label: the source, or the score */
+@Composable
+private fun Pill(
+    text: String,
+    color: Color,
+) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.Bold,
+        color = Color.White,
+        maxLines = 1,
+        modifier =
+            Modifier
+                .background(color, RoundedCornerShape(50))
+                .padding(horizontal = 8.dp, vertical = 2.dp),
+    )
+}
+
+private fun sourceColor(source: String): Color =
+    when (source.lowercase()) {
+        "trakt" -> Color(0xFFC8102E)
+        "tmdb" -> Color(0xFF0D8FB0)
+        "anilist" -> Color(0xFF1E88E5)
+        else -> Color(0xFF555555)
+    }
+
+/** Green from 7, amber from 5, red below */
+internal fun ratingColor(rating: Double): Color =
+    when {
+        rating >= 7.0 -> Color(0xFF2E7D32)
+        rating >= 5.0 -> Color(0xFFB26A00)
+        else -> Color(0xFFB3261E)
+    }
 
 /** "★ 9/10 · Trakt · sandwalker" */
 private fun header(review: Review): String =

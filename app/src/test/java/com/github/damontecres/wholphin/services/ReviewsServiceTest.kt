@@ -1,6 +1,7 @@
 package com.github.damontecres.wholphin.services
 
 import com.github.damontecres.wholphin.ui.components.formatRating
+import com.github.damontecres.wholphin.ui.components.ratingColor
 import kotlinx.serialization.json.Json
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
@@ -88,5 +89,11 @@ class ReviewsServiceTest {
         Assert.assertTrue(reviews.items[1].spoiler)
         Assert.assertEquals("9", formatRating(9.0))
         Assert.assertEquals("8.5", formatRating(8.5))
+        // Score pills: green from 7, amber from 5, red below
+        Assert.assertEquals(ratingColor(7.0), ratingColor(10.0))
+        Assert.assertEquals(ratingColor(5.0), ratingColor(6.9))
+        Assert.assertEquals(ratingColor(1.7), ratingColor(4.9))
+        Assert.assertNotEquals(ratingColor(7.0), ratingColor(6.9))
+        Assert.assertNotEquals(ratingColor(5.0), ratingColor(4.9))
     }
 }
