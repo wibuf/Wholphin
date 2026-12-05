@@ -1,5 +1,6 @@
 package com.github.damontecres.wholphin.ui.search
 
+import com.github.damontecres.wholphin.BuildConfig
 import android.content.Context
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.datastore.core.DataStore
@@ -298,20 +299,33 @@ class SearchViewModel
             viewModelScope.launch(ExceptionHandler() + WholphinDispatchers.IO) {
                 try {
                     Timber.v("Starting searchCombined")
-                    val request =
-                        GetItemsRequest(
-                            searchTerm = query,
-                            recursive = true,
-                            includeItemTypes = state.value.includedSearchableTypes,
-                            fields = SlimItemFields,
-                            limit = SEARCH_LIMIT,
-                        )
-
-                    val result = api.libraryApi.getItems(request).content
-                    val items =
-                        result.items.map {
-                            BaseItem(it, false)
+                    val types = state.value.includedSearchableTypes
+                    // Fork: titles and episodes asked apart, so episodes can't crowd the shows out (SearchGroups)
+                    val groups =
+                        if (BuildConfig.GOOSEFLIX) {
+                            SearchGroups.split(types).toList().filter { it.isNotEmpty() }
+                        } else {
+                            listOf(types)
                         }
+                    val items =
+                        groups
+                            .map { group ->
+                                async {
+                                    api.libraryApi
+                                        .getItems(
+                                            GetItemsRequest(
+                                                searchTerm = query,
+                                                recursive = true,
+                                                includeItemTypes = group,
+                                                fields = SlimItemFields,
+                                                limit = SEARCH_LIMIT,
+                                            ),
+                                        ).content.items
+                                }
+                            }.awaitAll()
+                            .flatten()
+                            .distinctBy { it.id }
+                            .map { BaseItem(it, false) }
                     val sorted =
                         items.sortedWith(
                             compareBy<BaseItem> { SearchRelevance.score(it, query) },

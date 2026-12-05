@@ -123,6 +123,7 @@ Newest first within each area. The numbers are GooseFlix issues unless they say 
 
 ### Search
 - Titles that exist in more than one library show the library name in place of the year (`ui/search/SearchLibraries.kt`).
+- **Combined search results ask for titles and episodes separately** (`ui/search/SearchGroups.kt`): one request capped at 50 let Jellyfin fill it with episodes (it ranks them above series), so "camp" missed Laid-Back Camp and Campfire Cooking in Another World (owner, 2026-12-05). Shows, movies, collections and people get their own 50; episodes, songs, programmes and photos theirs; the relevance sort then puts shows and movies first.
 
 ### Playback and live TV
 - Live TV recovery: a stream that errors or hangs mid-play reconnects on its own (up to three times). A channel that fails before it starts playing goes straight to the server transcoding it, at the live edge, without the reconnect waits, and the app transcodes that channel straight away until it's closed (`LiveTvRetryPolicy.kt`, `LiveTvTranscodeMemory.kt`).
