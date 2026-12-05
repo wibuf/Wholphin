@@ -131,7 +131,7 @@ private fun ReviewCard(
                 border = Border(BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)), shape = shape),
                 focusedBorder = Border(BorderStroke(2.dp, Color.White.copy(alpha = 0.85f)), shape = shape),
             ),
-        modifier = Modifier.width(320.dp).height(150.dp),
+        modifier = Modifier.width(360.dp).height(176.dp),
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -145,7 +145,7 @@ private fun ReviewCard(
                 Pill(text = review.sourceName, color = sourceColor(review.source))
                 Text(
                     text = review.author?.takeIf { it.isNotBlank() } ?: "Anonymous",
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                     color = Color.White,
                     maxLines = 1,
@@ -156,7 +156,7 @@ private fun ReviewCard(
             }
             Text(
                 text = if (hidden) "⚠ Contains spoilers. Select to show" else (review.summary ?: review.text).orEmpty(),
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 fontStyle = if (hidden) FontStyle.Italic else FontStyle.Normal,
                 color = Color.White.copy(alpha = if (hidden) 0.6f else 0.88f),
                 maxLines = 4,
@@ -166,8 +166,8 @@ private fun ReviewCard(
             footer(review)?.let {
                 Text(
                     text = it,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.55f),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White.copy(alpha = 0.6f),
                     maxLines = 1,
                 )
             }
@@ -183,7 +183,7 @@ private fun Pill(
 ) {
     Text(
         text = text,
-        style = MaterialTheme.typography.labelSmall,
+        style = MaterialTheme.typography.labelMedium,
         fontWeight = FontWeight.Bold,
         color = Color.White,
         maxLines = 1,
