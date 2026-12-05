@@ -1,5 +1,7 @@
 package com.github.damontecres.wholphin.ui.detail.episode
 
+import com.github.damontecres.wholphin.ui.components.ReviewsRow
+import com.github.damontecres.wholphin.BuildConfig
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -303,6 +305,12 @@ fun EpisodeDetailsContent(
                                 .focusRequester(focusRequesters[HEADER_ROW]),
                     )
                 }
+            // Fork: reviews from Trakt, TMDB and AniList (GooseFlix #1773)
+            if (BuildConfig.GOOSEFLIX) {
+                item {
+                    ReviewsRow(key = ep.id.toString(), load = { forItem(ep.data) })
+                }
+            }
             }
         }
     }

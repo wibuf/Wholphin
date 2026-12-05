@@ -1,5 +1,7 @@
 package com.github.damontecres.wholphin.ui.detail.series
 
+import com.github.damontecres.wholphin.ui.components.ReviewsRow
+import com.github.damontecres.wholphin.BuildConfig
 import android.content.res.Resources
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -686,6 +688,12 @@ fun SeriesDetailsContent(
                             onCardFocus = {},
                             focusRequester = focusRequesters[DISCOVER_ROW],
                         )
+                    }
+                }
+                // Fork: reviews from Trakt, TMDB and AniList (GooseFlix #1773)
+                if (BuildConfig.GOOSEFLIX) {
+                    item {
+                        ReviewsRow(key = series.id.toString(), load = { forItem(series.data) })
                     }
                 }
             }

@@ -1,5 +1,7 @@
 package com.github.damontecres.wholphin.ui.detail.discover
 
+import com.github.damontecres.wholphin.ui.components.ReviewsRow
+import com.github.damontecres.wholphin.BuildConfig
 import android.content.res.Resources
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -403,6 +405,12 @@ fun DiscoverSeriesDetailsContent(
                                     .fillMaxWidth()
                                     .focusRequester(focusRequesters[RECOMMENDED_ROW]),
                         )
+                    }
+                }
+                // Fork: reviews from Trakt, TMDB and AniList (GooseFlix #1773)
+                if (BuildConfig.GOOSEFLIX) {
+                    item {
+                        ReviewsRow(key = "discover_tv_${series.id}", load = { forDiscover(series) })
                     }
                 }
             }
