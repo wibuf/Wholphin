@@ -123,7 +123,7 @@ private fun ReviewCard(
         colors =
             CardDefaults.colors(
                 containerColor = Color.Black.copy(alpha = 0.45f),
-                focusedContainerColor = Color.White.copy(alpha = 0.16f),
+                focusedContainerColor = Color.White.copy(alpha = 0.08f),
             ),
         scale = CardDefaults.scale(focusedScale = 1.04f),
         border =
@@ -163,13 +163,31 @@ private fun ReviewCard(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            footer(review)?.let {
-                Text(
-                    text = it,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color.White.copy(alpha = 0.6f),
-                    maxLines = 1,
-                )
+            // Date (and Episode/Season) on the left, likes on the right under the score
+            val likes = review.likes?.takeIf { it > 0 }
+            val details = footer(review)
+            if (details != null || likes != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = details.orEmpty(),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White.copy(alpha = 0.6f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    likes?.let {
+                        Text(
+                            text = "♥ $it",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White.copy(alpha = 0.6f),
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
         }
     }
@@ -218,7 +236,7 @@ private fun header(review: Review): String =
         review.author?.takeIf { it.isNotBlank() },
     ).joinToString(" · ")
 
-/** "Episode · 20 Nov 2026 · ♥ 412" */
+/** "Episode · 20 Nov 2026" (likes go on the right) */
 private fun footer(review: Review): String? =
     listOfNotNull(
         when (review.scope) {
@@ -227,7 +245,6 @@ private fun footer(review: Review): String? =
             else -> null
         },
         review.date?.let(::formatDate),
-        review.likes?.takeIf { it > 0 }?.let { "♥ $it" },
     ).joinToString(" · ").ifBlank { null }
 
 internal fun formatRating(rating: Double): String = if (rating % 1.0 == 0.0) rating.toInt().toString() else "%.1f".format(rating)
