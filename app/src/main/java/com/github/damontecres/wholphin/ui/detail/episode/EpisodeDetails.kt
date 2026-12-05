@@ -305,12 +305,12 @@ fun EpisodeDetailsContent(
                                 .focusRequester(focusRequesters[HEADER_ROW]),
                     )
                 }
+            }
             // Fork: reviews from Trakt, TMDB and AniList (GooseFlix #1773)
             if (BuildConfig.GOOSEFLIX) {
                 item {
                     ReviewsRow(key = ep.id.toString(), load = { forItem(ep.data) })
                 }
-            }
             }
         }
     }
