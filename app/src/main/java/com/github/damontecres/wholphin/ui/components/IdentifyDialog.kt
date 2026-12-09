@@ -42,6 +42,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.extensions.itemLookupApi
+import org.jellyfin.sdk.api.client.extensions.libraryApi
 import org.jellyfin.sdk.model.api.BaseItemKind
 import org.jellyfin.sdk.model.api.MovieInfo
 import org.jellyfin.sdk.model.api.MovieInfoRemoteSearchQuery
@@ -88,6 +89,14 @@ fun IdentifyDialog(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            state.folder?.let {
+                Text(
+                    text = "Folder: $it",
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Text(
                 text = "Search by title and year, or paste a TMDB or IMDb id for an exact match.",
                 style = MaterialTheme.typography.bodyMedium,
@@ -174,6 +183,8 @@ private fun Field(
 
 data class IdentifyState(
     val itemId: UUID? = null,
+    /** The item's folder on the server, named by Sonarr or Radarr */
+    val folder: String? = null,
     val type: BaseItemKind? = null,
     val name: String = "",
     val year: String = "",
@@ -196,18 +207,36 @@ class IdentifyViewModel
         private val _state = MutableStateFlow(IdentifyState())
         val state: StateFlow<IdentifyState> = _state
 
+        /**
+         * Fills the search from the item's folder, which Sonarr or Radarr named ("Matlock (2024)"),
+         * not from the current match, whose year and ids are usually what's wrong; the id fields
+         * start empty. Then searches straight away.
+         */
         fun start(item: BaseItem) {
             if (_state.value.itemId == item.id) return
-            val ids = item.data.providerIds.orEmpty().mapKeys { it.key.lowercase() }
-            _state.value =
-                IdentifyState(
-                    itemId = item.id,
-                    type = item.type,
-                    name = item.name.orEmpty(),
-                    year = item.data.productionYear?.toString().orEmpty(),
-                    tmdb = ids["tmdb"].orEmpty(),
-                    imdb = ids["imdb"].orEmpty(),
-                )
+            _state.value = IdentifyState(itemId = item.id, type = item.type, name = item.name.orEmpty(), busy = true)
+            viewModelScope.launchIO {
+                val path =
+                    try {
+                        api.libraryApi.getItem(itemId = item.id).content.path
+                    } catch (ex: CancellationException) {
+                        throw ex
+                    } catch (ex: Exception) {
+                        Timber.w(ex, "Identify: couldn't read the item's path")
+                        null
+                    }
+                val folder = folderOf(path, item.type)
+                val (title, year) = folder?.let { parseFolder(it.substringAfterLast('/').substringAfterLast('\\')) } ?: (null to null)
+                _state.update {
+                    it.copy(
+                        folder = folder,
+                        name = title ?: item.name.orEmpty(),
+                        year = year?.toString().orEmpty(),
+                        busy = false,
+                    )
+                }
+                search()
+            }
         }
 
         fun setName(value: String) = _state.update { it.copy(name = value) }
@@ -294,6 +323,28 @@ class IdentifyViewModel
         }
 
         companion object {
+            private val YEAR = Regex("""\s*\((\d{4})\)\s*$""")
+            private val TAGS = Regex("""\s*[\[{][^\]}]*[\]}]""")
+
+            /** A movie's path is its file, so its folder is the parent; a show's path is its folder */
+            fun folderOf(
+                path: String?,
+                type: BaseItemKind?,
+            ): String? {
+                if (path.isNullOrBlank()) return null
+                if (type == BaseItemKind.SERIES) return path.trimEnd('/', '\\')
+                val cut = maxOf(path.lastIndexOf('/'), path.lastIndexOf('\\'))
+                return if (cut > 0) path.substring(0, cut) else path
+            }
+
+            /** "Matlock (2024) {tmdb-1234}" to ("Matlock", 2024); tags are dropped */
+            fun parseFolder(name: String): Pair<String?, Int?> {
+                val plain = name.replace(TAGS, "").trim()
+                val year = YEAR.find(plain)?.groupValues?.get(1)?.toIntOrNull()
+                val title = plain.replace(YEAR, "").trim().ifBlank { null }
+                return title to year
+            }
+
             /** The ids typed in, as Jellyfin's provider names */
             fun providerIds(state: IdentifyState): Map<String, String?> =
                 buildMap {
