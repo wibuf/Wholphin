@@ -4,6 +4,9 @@ GooseFlix is a fork of [Wholphin](https://github.com/damontecres/Wholphin), the 
 client for Jellyfin, built for one Jellyfin server (jelly.grit.bot). This file is the record of
 what the fork adds or changes and why. Keep it current: add a line whenever a fork feature lands.
 
+**What changed in each release** is in `CHANGELOG-GooseFlix.md`. **Where things stand right now**
+(open threads, decisions waiting on the owner) is in `HANDOFF.md`.
+
 Tracking for everything else lives in the **GooseFlix** repo's issues
 ([wibuf/GooseFlix](https://github.com/wibuf/GooseFlix/issues)), filed through GitPilot.
 App issues there are titled "App: ...".
@@ -17,14 +20,30 @@ App issues there are titled "App: ...".
 - **Every push to `gooseflix` or a `claude/**` branch** is built by `.github/workflows/fork-build.yml`
   into a signed release and published as a rolling prerelease named after the branch. The
   `gooseflix` release title carries the version, eg `v1.0.9-63-g…`.
-- **Sideloaded TVs** update from Scuffed: Scuffed reads the **`gooseflix`** release (its `fork_tag`
-  setting), installs it on the Shield over ADB, and serves `/update` and `/get` for the app's
-  self-updater and the Downloader install at add.beefmc.com/tv. A session branch's release is a
-  test build: point Scuffed at it to try it on the Shield. Only the `gooseflix` release is
-  published to friends' TVs on its own (Scuffed `collector/wholphin_feed.py`, since 2026-11-01),
-  so a test build stays on the Shield; point Scuffed back at `gooseflix` once it ships.
-- **Google Play** (`bot.grit.gooseflix`): the same release carries `app-appstore-release.aab`.
-  Upload it by hand in Play Console (Closed testing → Alpha → Create new release).
+- **Sideloaded TVs** update from Scuffed (GooseFlix repo, `scuffed/collector/wholphin_feed.py`):
+  1. Scuffed's wholphin collector reads the **`gooseflix`** release (its `fork_tag` setting),
+     installs it on the home Shield over ADB and checks it runs (`fork_installed_build`).
+  2. Only then does the feed publish it: the APKs are copied into Scuffed and `current.json` is
+     pointed at them. Friends never get a build nobody has run. If GitHub is already a build
+     ahead, publishing waits for the Shield to catch up. `POST /api/wholphin/feed/publish`
+     (admin) publishes the current build at once, for when the Shield is away.
+  3. TVs pick it up through the app's self-updater (`GET /update`): silently on Android 12+, with
+     the system install prompt when the app opens below that (Shield, Fire TV).
+  4. New TVs install from add.beefmc.com: `/tv` is the guide for friends, `/get` the universal
+     APK (type add.beefmc.com/get into Downloader).
+
+  A session branch's release is a test build: point Scuffed's `fork_tag` at it to try it on the
+  Shield. Only the `gooseflix` release is published to friends on its own (since 2026-11-01), so
+  a test build stays on the Shield; point Scuffed back at `gooseflix` once it ships. Android only
+  installs an update signed with the same key, so the public feed can't push anything else.
+- **Google Play** (`bot.grit.gooseflix`, the `appstore` flavour): the same release carries
+  `app-appstore-release.aab`. The owner uploads it by hand: Play Console → Closed testing → Alpha
+  → Create new release. Play needs a higher version code on every upload (the fork's codes only
+  go up, see Build), minSdk 24, and the same signing key (exported once to Play App Signing by
+  `.github/workflows/play-signing-key.yml`). Play's review signs in with the `playreview`
+  account, which sees only the "Review" library and gets no Seerr (Scuffed's
+  `library_access.json` and Seerr proxy). Game cores are bundled in this flavour
+  (`scripts/fetch-libretro-cores.sh`, `app/src/appstore/libretro-cores.txt`).
 
 ## Build
 
@@ -41,7 +60,44 @@ Flavours:
 - `appstore`: Play, app id `bot.grit.gooseflix`, leanback, minSdk 24 (Play's automatic protection), no self-update, game cores bundled from `app/src/appstore/libretro-cores.txt`.
 - `firetv`: as upstream.
 
-The version code is tags × 10000 + commits since the tag, so every push is a higher version.
+The version name is `git describe` (eg `v1.1.2-134-g916e3cfc`: 134 commits after upstream's
+v1.1.2 tag). The version code is upstream's tag count × 10000 + **fork commits since `v1.0.7`**
+(`FORK_BASE_TAG`), so it only goes up, even when a newer upstream tag resets the describe count.
+Both need the full history and upstream's tags: in a shallow clone the name and code come out
+wrong (`git fetch --unshallow origin`, then `git fetch upstream 'refs/tags/*:refs/tags/*'`).
+
+## Shipping
+
+1. Work on a `claude/...` branch started from `gooseflix`.
+2. **Run the tests locally** for what you changed (`--tests`, see Build). CI only compiles
+   (`assembleDefaultRelease`, `bundleAppstoreRelease`); it runs no unit tests.
+3. Push the branch and wait for its CI build to pass
+   (`gh api "repos/wibuf/Wholphin/actions/runs?branch=<branch>&per_page=1"`).
+4. Before shipping, check FORK.md has a line for every feature or behaviour change in
+   `git log --no-merges --oneline refs/remotes/origin/gooseflix..HEAD`.
+5. Ship when the owner says ship: fast-forward `gooseflix` with
+   `git push origin HEAD:refs/heads/gooseflix`. Write `refs/heads/`: the release's tag is also
+   called `gooseflix`, so plain `gooseflix` is ambiguous and the push fails.
+6. The `gooseflix` build takes 15–20 minutes. Add its release to `CHANGELOG-GooseFlix.md` (the
+   release title has the version). Scuffed then installs it on the Shield and publishes it.
+
+## Server pieces the app uses
+
+- **Jellyfin** at jelly.grit.bot (Jelly box). Plugins the app talks to:
+  - the GooseFlix plugin (wibuf/jellyfin-plugin-wholphin, branch `gooseflix`): personal rows
+    (`/wholphin/rows/...`), ratings (`/wholphin/ratings/item`, `/values`) and
+    `/wholphin/rows/capabilities`;
+  - the MDBList Ratings plugin, for its provider logos;
+  - Moonbase, for games.
+- **Scuffed** at add.beefmc.com, GooseFlix repo `scuffed/`, on the GitPilot box. With the user's
+  Jellyfin token in `X-Api-Key`:
+  - `/api/gooseflix/seerr` (the Seerr proxy);
+  - `/my-requests`, `/art`, `/live` and quick pills;
+  - `/reviews` (#1773);
+  - `POST /backup-login` (#1733);
+  - the update feed above.
+- **The backup Jellyfin, jellybean.grit.bot,** on the GitPilot box (#1733): the failover target.
+  Same accounts as prod, TorBox mount, its own Dispatcharr.
 
 ## Conventions
 
@@ -150,4 +206,14 @@ Newest first within each area. The numbers are GooseFlix issues unless they say 
 - Upstream's server plugin (damontecres/Wholphin #1384, #2134) isn't installed on jelly.grit.bot, so its home settings and Seerr auto-configuration stay idle. If it ever is installed, the Scuffed Seerr proxy still wins: `UserSwitchListener` connects through it before the plugin's Seerr step.
 - Upstream's session-restore change (#1905) moved the remembered server/user to a new store, with a migration gated on the new version being 1.0.8 or older. A fork build is 1.0.9-N, so the fork also runs that migration whenever the new store is empty (`AppUpgradeHandler`); without it every TV would be signed out by the update. The fork first grew from `45c1ceca`, just after v1.0.7. To sync again: fetch upstream's tags, merge the release tag into a `claude/...` branch, resolve conflicts (keep fork behaviour, take upstream's structure), run the tests, and install that branch's build on a Shield before merging it into the working branch.
 - Version codes count fork commits since `v1.0.7` (`FORK_BASE_TAG` in `app/build.gradle.kts`), not since the latest tag. Merging a new upstream tag resets the latter, and Android refuses to install a lower code.
+- **What the 2026-11-29 sync taught:**
+  - Merge `upstream/main` (or a release tag) into the session branch with `--no-commit`.
+  - Resolve conflicts by keeping the fork's behaviour with upstream's names.
+  - **Then compile:** the fork's own files don't conflict but still break when upstream renames
+    an API (the SDK update renamed most `*Api` helpers, see the sync line above), and only the
+    compiler finds them.
+  - Run the fork's tests plus every test file the merge touched.
+  - `BasicUiTests` needs Robolectric's Android jar downloaded; in a sandbox without it, that one
+    failure is the environment, not the merge.
+  - Test the branch's build on the Shield before shipping.
 - Issues we've filed upstream: damontecres/Wholphin#2034 (home page focus stuck), fixed here.
