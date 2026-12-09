@@ -1,5 +1,6 @@
 package com.github.damontecres.wholphin.ui.detail.series
 
+import com.github.damontecres.wholphin.ui.components.IdentifyDialog
 import com.github.damontecres.wholphin.ui.components.ReviewsRow
 import com.github.damontecres.wholphin.BuildConfig
 import android.content.res.Resources
@@ -117,6 +118,8 @@ fun SeriesDetails(
 
     var showWatchConfirmation by remember { mutableStateOf(false) }
     var showPlaylistDialog by remember { mutableStateOf<Optional<UUID>>(Optional.absent()) }
+    // Fork: the show being re-matched with Identify
+    var identifyItem by remember { mutableStateOf<BaseItem?>(null) }
 
     val contextActions =
         remember {
@@ -155,6 +158,8 @@ fun SeriesDetails(
                 },
                 onShowOverview = { overviewDialog = ItemDetailsDialogInfo(it) },
                 onClearChosenStreams = {},
+                onClickIdentify = if (BuildConfig.GOOSEFLIX) ({ item: BaseItem -> identifyItem = item }) else null,
+                canIdentify = { viewModel.serverRepository.currentUserDto?.policy?.isAdministrator == true },
             )
         }
 
@@ -286,6 +291,13 @@ fun SeriesDetails(
             getMediaSource = viewModel.streamChoiceService::chooseSource,
             contextMenu = contextMenu,
             preferredSubtitleLanguage = null,
+        )
+    }
+    identifyItem?.let { item ->
+        IdentifyDialog(
+            item = item,
+            onDismissRequest = { identifyItem = null },
+            onIdentified = { viewModel.reopen(destination) },
         )
     }
     overviewDialog?.let { info ->

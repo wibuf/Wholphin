@@ -552,6 +552,13 @@ class SeriesViewModel
             navigationManager.navigateTo(destination)
         }
 
+        /** Fork: opens the page afresh, eg after Identify re-matched the show */
+        fun reopen(destination: Destination) {
+            release()
+            navigationManager.goBack()
+            navigationManager.navigateTo(destination)
+        }
+
         private var chosenStreamsJob: Job? = null
 
         fun lookUpChosenTracks(

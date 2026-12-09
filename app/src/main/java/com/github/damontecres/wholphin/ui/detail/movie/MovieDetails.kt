@@ -1,5 +1,6 @@
 package com.github.damontecres.wholphin.ui.detail.movie
 
+import com.github.damontecres.wholphin.ui.components.IdentifyDialog
 import com.github.damontecres.wholphin.ui.components.ReviewsRow
 import com.github.damontecres.wholphin.BuildConfig
 import androidx.compose.foundation.layout.Arrangement
@@ -95,6 +96,8 @@ fun MovieDetails(
 
     var overviewDialog by remember { mutableStateOf<ItemDetailsDialogInfo?>(null) }
     var showContextMenu by remember { mutableStateOf<ContextMenu?>(null) }
+    // Fork: the movie being re-matched with Identify
+    var identifyItem by remember { mutableStateOf<BaseItem?>(null) }
     var showPlaylistDialog by remember { mutableStateOf<Optional<UUID>>(Optional.absent()) }
     val playlistState by playlistViewModel.playlistState.collectAsState()
 
@@ -129,6 +132,8 @@ fun MovieDetails(
                 },
                 onShowOverview = { overviewDialog = ItemDetailsDialogInfo(it) },
                 onClearChosenStreams = { viewModel.clearChosenStreams(it) },
+                onClickIdentify = if (BuildConfig.GOOSEFLIX) ({ item: BaseItem -> identifyItem = item }) else null,
+                canIdentify = { viewModel.serverRepository.currentUserDto?.policy?.isAdministrator == true },
             )
         }
 
@@ -248,6 +253,13 @@ fun MovieDetails(
             getMediaSource = viewModel.streamChoiceService::chooseSource,
             contextMenu = contextMenu,
             preferredSubtitleLanguage = preferredSubtitleLanguage,
+        )
+    }
+    identifyItem?.let { item ->
+        IdentifyDialog(
+            item = item,
+            onDismissRequest = { identifyItem = null },
+            onIdentified = { viewModel.init() },
         )
     }
     overviewDialog?.let { info ->

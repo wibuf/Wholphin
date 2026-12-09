@@ -7,6 +7,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -100,6 +101,9 @@ data class ContextMenuActions(
     val onClickAddToQueue: (BaseItem) -> Unit = {},
     val onRemoveFromPlaylist: (Int, UUID) -> Unit = { _, _ -> },
     val onClickDontRecommend: (BaseItem) -> Unit = {},
+    // Fork: Identify, for admins on the movie and show pages (null elsewhere)
+    val onClickIdentify: ((BaseItem) -> Unit)? = null,
+    val canIdentify: () -> Boolean = { false },
 )
 
 data class PersonContextActions(
@@ -540,6 +544,20 @@ private fun buildContextMenuItems(
                     dismissOnClick = true,
                 ) {
                     actions.onClickRemoveFromNextUp.invoke(item)
+                },
+            )
+        }
+        if (actions.onClickIdentify != null &&
+            (item.type == BaseItemKind.MOVIE || item.type == BaseItemKind.SERIES) &&
+            actions.canIdentify()
+        ) {
+            add(
+                DialogItem(
+                    text = "Identify…",
+                    icon = Icons.Default.Search,
+                    dismissOnClick = true,
+                ) {
+                    actions.onClickIdentify.invoke(item)
                 },
             )
         }
