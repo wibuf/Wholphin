@@ -392,6 +392,7 @@ data class FranchiseFinale(
     val releaseDate: String,
     val streaming: Boolean = false,
     val backdropUrl: String? = null,
+    val introduces: List<FranchiseDebut> = emptyList(),
 )
 
 @Serializable
@@ -601,3 +602,15 @@ fun needsLightForeground(argb: Int): Boolean {
     val luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
     return luminance < 0.6
 }
+
+/**
+ * Horizontal wave offset in `[-1f, 1f]` for stop [globalIndex] along the winding Doomsday road,
+ * matching `Math.sin(i * 0.78)` in `PathMap.svelte`.
+ */
+fun roadWaveOffset(globalIndex: Int): Float = kotlin.math.sin(globalIndex * 0.78).toFloat()
+
+/** Poster tilt in degrees for stop [globalIndex] along the road (`±2.5°`). */
+fun roadPosterTilt(globalIndex: Int): Float = if (globalIndex % 2 != 0) 2.5f else -2.5f
+
+/** True when the title caption sits to the left of the poster (because the poster swung right). */
+fun roadLabelOnLeft(globalIndex: Int): Boolean = roadWaveOffset(globalIndex) > 0f

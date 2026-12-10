@@ -124,4 +124,15 @@ class FranchisesServiceTest {
 
         Assert.assertEquals(0xFFE62429.toInt(), parseAccentArgb("bad"))
     }
+
+    @Test
+    fun `winding road wave alternates sides and poster tilts`() {
+        Assert.assertEquals(0f, roadWaveOffset(0), 0.0001f)
+        Assert.assertTrue(roadWaveOffset(1) > 0f)
+        Assert.assertTrue(roadLabelOnLeft(1))
+        Assert.assertEquals(-2.5f, roadPosterTilt(0), 0.001f)
+        Assert.assertEquals(2.5f, roadPosterTilt(1), 0.001f)
+        Assert.assertTrue(roadWaveOffset(5) < 0f)
+        Assert.assertFalse(roadLabelOnLeft(5))
+    }
 }
