@@ -597,7 +597,7 @@ fun NavDrawer(
                             offset
                         }.padding(start = closedDrawerWidth + 8.dp, end = 16.dp),
             )
-            if (preferences.appPreferences.interfacePreferences.showClock) {
+            if (preferences.appPreferences.interfacePreferences.showClock && destination !is Destination.Franchises) {
                 TimeDisplay()
             }
         }

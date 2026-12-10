@@ -134,6 +134,10 @@ fun FranchisesScreen(
             state.routeState?.allNodes?.firstOrNull { it.key == open.key } ?: open
         }
 
+    LaunchedEffect(Unit) {
+        viewModel.refreshCurrent()
+    }
+
     LaunchedEffect(state.routeState?.pack?.id, state.routeState?.route?.id) {
         if (state.routeState != null) {
             primaryFocusRequester.tryRequestFocus()
@@ -1235,6 +1239,7 @@ private fun CharacterDebutChip(
                     .width(86.dp)
                     .padding(vertical = 6.dp, horizontal = 4.dp),
         ) {
+            var photoLoaded by remember(debut.photoUrl) { mutableStateOf(false) }
             Box(
                 contentAlignment = Alignment.Center,
                 modifier =
@@ -1248,19 +1253,22 @@ private fun CharacterDebutChip(
                             shape = CircleShape,
                         ),
             ) {
-                Text(
-                    text = debut.initials,
-                    fontFamily = DisplayFont,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 22.sp,
-                    color = Dim,
-                )
+                if (!photoLoaded) {
+                    Text(
+                        text = debut.initials,
+                        fontFamily = DisplayFont,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 22.sp,
+                        color = Dim,
+                    )
+                }
                 if (!debut.photoUrl.isNullOrBlank()) {
                     AsyncImage(
                         model = debut.photoUrl,
                         contentDescription = debut.name,
                         contentScale = ContentScale.Crop,
                         colorFilter = if (debut.met) null else GrayscaleFilter,
+                        onSuccess = { photoLoaded = true },
                         alpha =
                             when {
                                 debut.met -> 1f

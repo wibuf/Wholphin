@@ -114,6 +114,14 @@ class FranchisesViewModel
             loadRoute(packId, routeId, forceRefresh = false)
         }
 
+        /** Forces a fresh route fetch when returning to Franchises (e.g. after watching or requesting). */
+        fun refreshCurrent() {
+            val s = _state.value
+            val packId = s.selectedPackId ?: return
+            if (s.loading || s.routeState == null) return
+            loadRoute(packId, s.selectedRouteId, forceRefresh = true)
+        }
+
         private fun loadRoute(
             packId: String,
             routeId: String?,
