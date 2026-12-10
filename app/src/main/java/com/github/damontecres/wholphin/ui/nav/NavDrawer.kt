@@ -139,6 +139,13 @@ class NavDrawerViewModel
                     )
                 }
 
+                NavDrawerItem.Franchises -> {
+                    setIndex(index)
+                    navigationManager.navigateToFromDrawer(
+                        Destination.Franchises,
+                    )
+                }
+
                 is NavDrawerItem.Games -> {
                     setIndex(index)
                     navigationManager.navigateToFromDrawer(
@@ -177,6 +184,7 @@ class NavDrawerViewModel
                             is ServerNavDrawerItem -> it.destination
                             is NavDrawerItem.Favorites -> Destination.Favorites
                             is NavDrawerItem.Discover -> Destination.Discover
+                            is NavDrawerItem.Franchises -> Destination.Franchises
                             is NavDrawerItem.Games -> Destination.Games(it.libraryId)
                             else -> null
                         }
@@ -251,6 +259,14 @@ sealed interface NavDrawerItem {
             get() = "a_discover"
 
         override fun name(context: Context): String = context.getString(R.string.discover)
+    }
+
+    /** Fork-only (GooseFlix #1779): curated franchise watch guides from Scuffed */
+    object Franchises : NavDrawerItem {
+        override val id: String
+            get() = "a_franchises"
+
+        override fun name(context: Context): String = context.getString(R.string.franchises)
     }
 
     /**
@@ -698,6 +714,10 @@ fun NavigationDrawerScope.NavItem(
 
                 NavDrawerItem.Discover -> {
                     R.string.fa_magnifying_glass_plus
+                }
+
+                NavDrawerItem.Franchises -> {
+                    R.string.fa_compass
                 }
 
                 is NavDrawerItem.Games -> {

@@ -180,6 +180,10 @@ sealed class Destination(
     @Serializable
     data object Discover : Destination(false)
 
+    // Fork-only (GooseFlix #1779): franchise watch guides from Scuffed
+    @Serializable
+    data object Franchises : Destination(false)
+
     @Serializable
     data class DiscoveredItem(
         val item: DiscoverItem,

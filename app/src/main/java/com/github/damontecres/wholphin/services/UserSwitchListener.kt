@@ -38,6 +38,7 @@ class UserSwitchListener
         private val seerrApi: SeerrApi,
         private val homeSettingsService: HomeSettingsService,
         private val serverPluginApi: ServerPluginApi,
+        private val franchisesService: FranchisesService,
     ) {
         init {
             context as AppCompatActivity
@@ -73,6 +74,8 @@ class UserSwitchListener
                 homeSettingsService.currentSettings.value = HomePageResolvedSettings.EMPTY
                 // Fork: ask the new user's server for the personal rows afresh (GooseFlix #1636)
                 PersonalRows.reset()
+                // Fork: drop cached franchise guides for the previous user (GooseFlix #1779)
+                if (BuildConfig.GOOSEFLIX) franchisesService.invalidate()
                 // Check if plugin is installed, then for home settings & seerr settings
                 launchIO {
                     val serverPluginInstalled =

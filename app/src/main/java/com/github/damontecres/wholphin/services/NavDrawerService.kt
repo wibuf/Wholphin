@@ -60,6 +60,7 @@ class NavDrawerService
         private val seerrServerRepository: SeerrServerRepository,
         private val musicService: MusicService,
         private val moonbaseGamesService: MoonbaseGamesService,
+        private val franchisesService: FranchisesService,
     ) {
         private val _state = MutableStateFlow(NavDrawerItemState())
         val state: StateFlow<NavDrawerItemState> = _state
@@ -231,10 +232,18 @@ class NavDrawerService
                 withTimeoutOrNull(5.seconds) { moonbaseGamesService.libraries(refresh = true) }
                     ?.firstOrNull()
                     ?.let { NavDrawerItem.Games(it.id, it.name) }
+            // Fork-only (GooseFlix #1779): only show Franchises when Scuffed serves packs for this user
+            val franchisesAvailable =
+                if (BuildConfig.GOOSEFLIX) {
+                    withTimeoutOrNull(5.seconds) { franchisesService.isAvailable() } == true
+                } else {
+                    false
+                }
             val builtins =
                 buildList {
                     add(NavDrawerItem.Favorites)
                     if (discoverActive) add(NavDrawerItem.Discover)
+                    if (franchisesAvailable) add(NavDrawerItem.Franchises)
                     if (!BuildConfig.GOOSEFLIX) games?.let { add(it) }
                 }
             val allLibraries = getAllUserLibraries(user.id, userDto.tvAccess)
