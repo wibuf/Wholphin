@@ -1,6 +1,6 @@
 # GooseFlix app: handoff
 
-Where things stand, for the next session. Snapshot of **2026-12-09**; update it when you hand
+Where things stand, for the next session. Snapshot of **2026-12-20**; update it when you hand
 off again. FORK.md is the record of what the fork does, CHANGELOG-GooseFlix.md what each release
 carried; this file is what's in flight and what's waiting on whom.
 
@@ -20,16 +20,14 @@ carried; this file is what's in flight and what's waiting on whom.
 
 ## Released
 
-- **Latest release:** v1.1.2-135 (2026-12-09), the Identify follow-up (fill from the folder name,
-  no ids, search on open). The docs commit after it (this file, FORK.md, CLAUDE.md, the
-  changelog) ships as a build of its own with no app changes.
-- The branch `claude/tender-johnson-wqvwci` has been fast-forwarded into `gooseflix` at every ship.
-- **Unit tests written in the last rounds have not run.** This sandbox couldn't download Gradle
-  dependencies (Maven Central 429), and CI only compiles. Run these first if your sandbox can
-  build: `--tests '*FailoverRulesTest' --tests '*ReviewsServiceTest' --tests '*SearchGroupsTest'
-  --tests '*IdentifyViewModelTest' --tests '*HoldBackToHomeTest'`.
+- **Latest release on `gooseflix`:** `38bb843a` (`v1.1.2-138`, 2026-12-10), adding native **Franchises** watch guides backed by Scuffed (`#1779`) and follow-up polish (`#1782`: hide clock, fix portrait initials bleed, refresh on return).
+- **Local unit tests verified on STIGPC01 (2026-12-20):** All 5 previously-unrun suites (`FailoverRulesTest`, `ReviewsServiceTest`, `SearchGroupsTest`, `IdentifyViewModelTest`, `HoldBackToHomeTest`) plus `FranchisesServiceTest`, upstream home/touched tests, and all fork home/defaults suites passed locally (`134/134` tests across 20 classes, 0 failures) against the upstream `b4d635dd` sync branch.
 
 ## In flight
+
+### Upstream sync (`b4d635dd`) & SWR main-menu cache (`wibuf/Wholphin #1`)
+- **PR 1 (Upstream Sync):** Branch `claude/wholphin-upstream-sync-20261220` merges `damontecres/Wholphin` `main` @ `b4d635dd` (60 commits since `101b853c`) into `gooseflix`, fixing `AppUpgradeHandler` `CardInterfacePreferences` defaults for `v1.1.2-136+` upgrades, keeping fork-only `TitleValueText` in `GameDetailPage.kt`, and preserving My Requests download progress bar in `DiscoverItemCard.kt`. Pending review & approval before merge.
+- **PR 2 (Next):** Stale-while-revalidate main-menu cache (`HomeCacheStore`) + focus-safe Recently Added prepend (Option 1: immediate prepend on unfocused rows, deferred `"N new"` badge on focused row).
 
 ### Failover to the backup server (GooseFlix #1733)
 - **The app side is shipped** (v1.1.2-126 on): detection, switch to jellybean, resume, banner, five

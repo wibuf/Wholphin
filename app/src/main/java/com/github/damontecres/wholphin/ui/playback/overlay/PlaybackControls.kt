@@ -73,6 +73,7 @@ import com.github.damontecres.wholphin.ui.AppColors
 import com.github.damontecres.wholphin.ui.FontAwesome
 import com.github.damontecres.wholphin.ui.PreviewTvSpec
 import com.github.damontecres.wholphin.ui.components.Button
+import com.github.damontecres.wholphin.ui.components.PlayMethodLabel
 import com.github.damontecres.wholphin.ui.components.SelectedLeadingContent
 import com.github.damontecres.wholphin.ui.components.TextButton
 import com.github.damontecres.wholphin.ui.formatDuration
@@ -90,6 +91,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.jellyfin.sdk.model.api.MediaSegmentDto
+import org.jellyfin.sdk.model.api.PlayMethod
 import org.jellyfin.sdk.model.extensions.ticks
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -154,6 +156,7 @@ fun PlaybackControls(
     modifier: Modifier = Modifier,
     initialFocusRequester: FocusRequester = remember { FocusRequester() },
     seekBarInteractionSource: MutableInteractionSource = remember { MutableInteractionSource() },
+    playMethod: PlayMethod? = null,
 ) {
     val scope = rememberCoroutineScope()
 
@@ -189,7 +192,7 @@ fun PlaybackControls(
     Column(
         modifier = modifier.bringIntoViewRequester(bringIntoViewRequester),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(0.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         SeekBar(
             player = player,
@@ -200,22 +203,23 @@ fun PlaybackControls(
             intervals = seekBarIntervals,
             seekBack = seekBack,
             seekForward = seekForward,
-            modifier =
-                Modifier
-                    .padding(vertical = 0.dp)
-                    .fillMaxWidth(.95f),
+            modifier = Modifier.fillMaxWidth(),
         )
         Box(
-            modifier =
-                Modifier
-                    .padding(horizontal = 8.dp)
-                    .fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth(),
         ) {
-            LeftPlaybackButtons(
-                onControllerInteraction = onControllerInteraction,
-                onClickPlaybackDialogType = onClickPlaybackDialogType,
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.align(Alignment.CenterStart),
-            )
+            ) {
+                LeftPlaybackButtons(
+                    onControllerInteraction = onControllerInteraction,
+                    onClickPlaybackDialogType = onClickPlaybackDialogType,
+                    modifier = Modifier,
+                )
+                PlayMethodLabel(playMethod)
+            }
 
             PlaybackButtons(
                 player = player,
@@ -285,6 +289,7 @@ fun SeekBar(
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         IntervalSeekBarImpl(
             progress = progress,
@@ -322,20 +327,20 @@ fun SeekTimecodes(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             val resources = LocalResources.current
-            val positionSec = positionMs / 1000
-            val remainingSec = (durationMs - positionMs) / 1000
+            val positionSec = positionMs.coerceAtLeast(0) / 1000
+            val remainingSec = if (durationMs > 0 && positionMs >= 0) (durationMs - positionMs) / 1000 else null
             val positionText =
                 remember(positionSec) { resources.formatDuration(positionSec.seconds) }
             val remainingText =
-                remember(remainingSec) { "-${resources.formatDuration(remainingSec.seconds)}" }
+                remember(remainingSec) {
+                    remainingSec?.let { "-${resources.formatDuration(it.seconds)}" } ?: "..."
+                }
             CompositionLocalProvider(LocalLayoutDirection provides currentLayoutDirection) {
                 Text(
                     text = positionText,
                     color = MaterialTheme.colorScheme.onSurface,
                     style = MaterialTheme.typography.labelLarge,
-                    modifier =
-                        Modifier
-                            .padding(8.dp),
+                    modifier = Modifier,
                 )
             }
             CompositionLocalProvider(LocalLayoutDirection provides currentLayoutDirection) {
@@ -343,9 +348,7 @@ fun SeekTimecodes(
                     text = remainingText,
                     color = MaterialTheme.colorScheme.onSurface,
                     style = MaterialTheme.typography.labelLarge,
-                    modifier =
-                        Modifier
-                            .padding(8.dp),
+                    modifier = Modifier,
                 )
             }
         }

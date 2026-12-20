@@ -59,6 +59,17 @@ object ExperimentalPreference {
             summary = R.string.convert_dovi_profile_7_summary,
         )
 
+    val DirectPlayInvalidDolbyVision =
+        AppSwitchPreference<AppPreferences>(
+            title = R.string.direct_play_invalid_dovi,
+            defaultValue = false,
+            getter = { it.experimentalPreferences.directPlayInvalidDolbyVision },
+            setter = { prefs, value ->
+                prefs.updateExperimentalPreferences { directPlayInvalidDolbyVision = value }
+            },
+            summary = R.string.direct_play_invalid_dovi_summary,
+        )
+
     val PreferAc3ForSurround =
         AppSwitchPreference<AppPreferences>(
             title = R.string.prefer_ac3_for_surround,
@@ -117,6 +128,7 @@ val experimentalPreferences =
                         add(ExperimentalPreference.VideoTunneling)
                         add(ExperimentalPreference.PreferDolbyVisionOverHdr10Plus)
                         add(ExperimentalPreference.ConvertDolbyVisionProfile7)
+                        add(ExperimentalPreference.DirectPlayInvalidDolbyVision)
                         add(ExperimentalPreference.PreferAc3ForSurround)
                         add(ExperimentalPreference.DisableAudioOffload)
                         if (com.github.damontecres.wholphin.BuildConfig.GOOSEFLIX) add(ExperimentalPreference.PreloadNextEpisode)

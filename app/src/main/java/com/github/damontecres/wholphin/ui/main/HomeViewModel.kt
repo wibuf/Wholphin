@@ -39,6 +39,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
@@ -147,10 +148,10 @@ class HomeViewModel
         ) {
             Timber.i("Starting loadHomeRows")
             // Fork: home load timing, `adb logcat -s GooseFlixHome` (milliseconds since this load began)
-            val loadStartedAt = android.os.SystemClock.elapsedRealtime()
+            val loadStartedAt = System.nanoTime() / 1_000_000L
             fun timing(message: String) {
                 if (BuildConfig.GOOSEFLIX) {
-                    Timber.tag("GooseFlixHome").i("+%dms %s", android.os.SystemClock.elapsedRealtime() - loadStartedAt, message)
+                    Timber.tag("GooseFlixHome").i("+%dms %s", (System.nanoTime() / 1_000_000L) - loadStartedAt, message)
                 }
             }
             timing("load started, ${settings.rows.size} rows")
@@ -190,116 +191,120 @@ class HomeViewModel
 
                 val semaphore = Semaphore(if (BuildConfig.GOOSEFLIX) HomeFirstLoad.CONCURRENT_ROWS else 4)
 
-                val deferred =
-                    settings.rows
-                        .map { row ->
-                            viewModelScope.async(WholphinDispatchers.IO) {
-                                semaphore.withPermit {
-                                    Timber.v("Fetching row: %s", row)
-                                    try {
-                                        homeDataService.fetchDataForRow(
-                                            row = row.config,
-                                            scope = viewModelScope,
-                                            prefs = prefs,
-                                            userDto = userDto,
-                                            libraries = libraries,
-                                            limit = prefs.maxItemsPerRow,
-                                            isRefresh = refresh,
-                                        )
-                                    } catch (ex: InvalidStatusException) {
-                                        if (ex.status == 404) {
-                                            Timber.w(ex, "404 on row %s", row)
-                                            HomeRowLoadingState.Success(
-                                                row.title,
-                                                emptyList(),
+                coroutineScope {
+                    val deferred =
+                        settings.rows
+                            .map { row ->
+                                async(WholphinDispatchers.IO) {
+                                    semaphore.withPermit {
+                                        Timber.v("Fetching row: %s", row)
+                                        try {
+                                            homeDataService.fetchDataForRow(
+                                                row = row.config,
+                                                scope = viewModelScope,
+                                                prefs = prefs,
+                                                userDto = userDto,
+                                                libraries = libraries,
+                                                limit = prefs.maxItemsPerRow,
+                                                isRefresh = refresh,
                                             )
-                                        } else {
-                                            Timber.e(
-                                                ex,
-                                                "Error %s on row %s",
-                                                ex.status,
-                                                row,
-                                            )
+                                        } catch (ex: CancellationException) {
+                                            throw ex
+                                        } catch (ex: InvalidStatusException) {
+                                            if (ex.status == 404) {
+                                                Timber.w(ex, "404 on row %s", row)
+                                                HomeRowLoadingState.Success(
+                                                    row.title,
+                                                    emptyList(),
+                                                )
+                                            } else {
+                                                Timber.e(
+                                                    ex,
+                                                    "Error %s on row %s",
+                                                    ex.status,
+                                                    row,
+                                                )
+                                                HomeRowLoadingState.Error(
+                                                    row.title,
+                                                    exception = ex,
+                                                )
+                                            }
+                                        } catch (ex: Exception) {
+                                            Timber.e(ex, "Error on row %s", row)
                                             HomeRowLoadingState.Error(
                                                 row.title,
                                                 exception = ex,
                                             )
                                         }
-                                    } catch (ex: Exception) {
-                                        Timber.e(ex, "Error on row %s", row)
-                                        HomeRowLoadingState.Error(
-                                            row.title,
-                                            exception = ex,
-                                        )
                                     }
                                 }
+                            }
+
+                    // Fork: the first load fills rows in as they finish too, showing the page as soon as
+                    // the top row is ready instead of waiting for every row (slow with many libraries)
+                    if (refresh || BuildConfig.GOOSEFLIX) {
+                        // Replace rows as they complete
+                        val remaining = deferred.withIndex().toMutableList()
+                        val done = mutableSetOf<Int>()
+                        while (remaining.isNotEmpty()) {
+                            val (rowIndex, rowData) =
+                                select {
+                                    // "Return" the first remaining that is completed
+                                    remaining
+                                        .forEach { (rowIndex, deferred) ->
+                                            deferred.onAwait { rowIndex to it }
+                                        }
+                                }
+                            Timber.v("Got row data index=%s", rowIndex)
+                            timing("row $rowIndex ${timingLabel(rowData)}")
+                            remaining.removeIf { it.index == rowIndex }
+                            done += rowIndex
+                            _state.update { state ->
+                                val newRows =
+                                    state.homeRows.toMutableList().apply {
+                                        set(rowIndex, rowData)
+                                    }
+                                state.copy(
+                                    homeRows = newRows,
+                                    loadingState =
+                                        if (HomeFirstLoad.showPage(state.loadingState, newRows)) {
+                                            if (state.loadingState != LoadingState.Success) timing("page shown")
+                                            LoadingState.Success
+                                        } else {
+                                            state.loadingState
+                                        },
+                                    // Fork: the corner spinner goes once the top rows are in, not the
+                                    // last row far below the screen
+                                    refreshState =
+                                        if (BuildConfig.GOOSEFLIX &&
+                                            state.refreshState == LoadingState.Loading &&
+                                            HomeFirstLoad.spinnerDone(done, newRows.size)
+                                        ) {
+                                            timing("spinner hidden")
+                                            LoadingState.Success
+                                        } else {
+                                            state.refreshState
+                                        },
+                                )
                             }
                         }
-
-                // Fork: the first load fills rows in as they finish too, showing the page as soon as
-                // the top row is ready instead of waiting for every row (slow with many libraries)
-                if (refresh || BuildConfig.GOOSEFLIX) {
-                    // Replace rows as they complete
-                    val remaining = deferred.withIndex().toMutableList()
-                    val done = mutableSetOf<Int>()
-                    while (remaining.isNotEmpty()) {
-                        val (rowIndex, rowData) =
-                            select {
-                                // "Return" the first remaining that is completed
-                                remaining
-                                    .forEach { (rowIndex, deferred) ->
-                                        deferred.onAwait { rowIndex to it }
-                                    }
-                            }
-                        Timber.v("Got row data index=%s", rowIndex)
-                        timing("row $rowIndex ${timingLabel(rowData)}")
-                        remaining.removeIf { it.index == rowIndex }
-                        done += rowIndex
-                        _state.update { state ->
-                            val newRows =
-                                state.homeRows.toMutableList().apply {
-                                    set(rowIndex, rowData)
-                                }
-                            state.copy(
-                                homeRows = newRows,
-                                loadingState =
-                                    if (HomeFirstLoad.showPage(state.loadingState, newRows)) {
-                                        if (state.loadingState != LoadingState.Success) timing("page shown")
-                                        LoadingState.Success
-                                    } else {
-                                        state.loadingState
-                                    },
-                                // Fork: the corner spinner goes once the top rows are in, not the
-                                // last row far below the screen
-                                refreshState =
-                                    if (BuildConfig.GOOSEFLIX &&
-                                        state.refreshState == LoadingState.Loading &&
-                                        HomeFirstLoad.spinnerDone(done, newRows.size)
-                                    ) {
-                                        timing("spinner hidden")
-                                        LoadingState.Success
-                                    } else {
-                                        state.refreshState
-                                    },
+                        timing("all rows done")
+                        _state.update {
+                            it.copy(
+                                loadingState = LoadingState.Success,
+                                refreshState = LoadingState.Success,
                             )
                         }
-                    }
-                    timing("all rows done")
-                    _state.update {
-                        it.copy(
-                            loadingState = LoadingState.Success,
-                            refreshState = LoadingState.Success,
-                        )
-                    }
-                } else {
-                    val rows = deferred.awaitAll()
-                    Timber.v("Got all rows")
-                    _state.update {
-                        it.copy(
-                            loadingState = LoadingState.Success,
-                            refreshState = LoadingState.Success,
-                            homeRows = rows,
-                        )
+                    } else {
+                        val rows = deferred.awaitAll()
+                        Timber.v("Got all rows")
+                        _state.update {
+                            it.copy(
+                                loadingState = LoadingState.Success,
+                                refreshState = LoadingState.Success,
+                                homeRows = rows,
+                            )
+                        }
                     }
                 }
                 Timber.d("Home page load complete")
