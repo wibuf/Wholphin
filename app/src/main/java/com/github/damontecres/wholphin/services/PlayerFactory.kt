@@ -191,9 +191,9 @@ class PlayerFactory
                                 .setRenderersFactory(renderersFactory)
                                 .setTrackSelector(trackSelector)
                         if (BuildConfig.GOOSEFLIX) {
-                            // Fork (GooseFlix #1822): lower initial playback & rebuffer startup
-                            // thresholds for fast first frame on high-bitrate 4K/HDR MKVs while
-                            // preserving 30-50s steady-state buffering and mid-file seekability.
+                            // Fork (GooseFlix #1825): VOD-safe startup/rebuffer runway (2.5s / 5s)
+                            // with 30-60s steady-state buffering and time-over-size priority so
+                            // high-bitrate 4K/HDR MKVs never starve AudioTrack during CDN slow-start.
                             exoBuilder.setLoadControl(createVideoLoadControl())
                         }
                         exoBuilder
@@ -308,9 +308,10 @@ class PlayerFactory
             const val VIDEO_WRITE_TIMEOUT_SECONDS = 15L
 
             const val VIDEO_MIN_BUFFER_MS = 30_000
-            const val VIDEO_MAX_BUFFER_MS = 50_000
-            const val VIDEO_BUFFER_FOR_PLAYBACK_MS = 750
-            const val VIDEO_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 1_500
+            const val VIDEO_MAX_BUFFER_MS = 60_000
+            const val VIDEO_BUFFER_FOR_PLAYBACK_MS = 2_500
+            const val VIDEO_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 5_000
+            const val VIDEO_PRIORITIZE_TIME_OVER_SIZE_THRESHOLDS = true
 
             internal fun buildVideoOkHttpClient(baseClient: OkHttpClient): OkHttpClient =
                 baseClient
@@ -340,7 +341,7 @@ class PlayerFactory
                         VIDEO_MAX_BUFFER_MS,
                         VIDEO_BUFFER_FOR_PLAYBACK_MS,
                         VIDEO_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
-                    ).setPrioritizeTimeOverSizeThresholds(false)
+                    ).setPrioritizeTimeOverSizeThresholds(VIDEO_PRIORITIZE_TIME_OVER_SIZE_THRESHOLDS)
                     .build()
         }
     }

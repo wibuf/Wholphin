@@ -27,6 +27,7 @@ import java.util.concurrent.atomic.AtomicInteger
 class GooseFlixDirectVodClientTest {
     private val testDispatcher = StandardTestDispatcher()
     private val recordedLogs = mutableListOf<String>()
+    private val recordedLogEntries = mutableListOf<Pair<Int, String>>()
     private val recordingTree =
         object : Timber.Tree() {
             override fun log(
@@ -35,13 +36,16 @@ class GooseFlixDirectVodClientTest {
                 message: String,
                 t: Throwable?,
             ) {
-                recordedLogs += buildString {
-                    append(message)
-                    if (t != null) {
-                        append(" | ")
-                        append(t.stackTraceToString())
+                val entry =
+                    buildString {
+                        append(message)
+                        if (t != null) {
+                            append(" | ")
+                            append(t.stackTraceToString())
+                        }
                     }
-                }
+                recordedLogs += entry
+                recordedLogEntries += priority to entry
             }
         }
 
@@ -49,6 +53,7 @@ class GooseFlixDirectVodClientTest {
     fun setUp() {
         WholphinDispatchers.configure(testDispatcher)
         recordedLogs.clear()
+        recordedLogEntries.clear()
         Timber.plant(recordingTree)
     }
 
@@ -185,6 +190,12 @@ class GooseFlixDirectVodClientTest {
                 DirectVodResolveResult.Fallback(reason = "not_torbox", httpCode = 200),
                 result,
             )
+            // Must log at INFO (priority 4) so it remains visible under release Timber
+            Assert.assertTrue(
+                recordedLogEntries.any { (priority, msg) ->
+                    priority >= 4 && msg.contains("DirectVod resolve ineligible:")
+                },
+            )
         }
 
     @Test
@@ -209,6 +220,11 @@ class GooseFlixDirectVodClientTest {
                 DirectVodResolveResult.Fallback(reason = "http_500", httpCode = 500),
                 result,
             )
+            Assert.assertTrue(
+                recordedLogEntries.any { (priority, msg) ->
+                    priority >= 4 && msg.contains("DirectVod resolve fallback:")
+                },
+            )
         }
 
     @Test
@@ -232,6 +248,11 @@ class GooseFlixDirectVodClientTest {
             Assert.assertEquals(
                 DirectVodResolveResult.Fallback(reason = GooseFlixDirectVodClient.REASON_TIMEOUT),
                 result,
+            )
+            Assert.assertTrue(
+                recordedLogEntries.any { (priority, msg) ->
+                    priority >= 4 && msg.contains("DirectVod resolve timeout:")
+                },
             )
         }
 

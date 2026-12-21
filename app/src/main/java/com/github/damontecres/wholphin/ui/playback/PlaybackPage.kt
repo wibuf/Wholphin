@@ -574,10 +574,12 @@ fun PlaybackPageContent(
                     }
                 },
                 update = { subtitleView ->
-                    if (subtitleStyleAppliedForHdr != state.currentMediaInfo.videoStream?.hdr) {
+                    val isHdr = state.currentMediaInfo.videoStream?.hdr == true
+                    if (shouldReapplySubtitleStyleForHdr(subtitleStyleAppliedForHdr, state.currentMediaInfo.videoStream?.hdr)) {
                         // If the media has switched between SDR & HDR, reapply subtitle settings
                         Timber.v("Switching SDR/HDR, reapplying subtitle style")
                         subtitleSettings.applyTo(subtitleView)
+                        subtitleStyleAppliedForHdr = isHdr
                     }
                     subtitleView.setCues(state.subtitleCues)
                     if (state.subtitleCues.size > cueCount) {
@@ -839,3 +841,8 @@ fun PlaybackPageContent(
         }
     }
 }
+
+internal fun shouldReapplySubtitleStyleForHdr(
+    appliedForHdr: Boolean,
+    currentVideoHdr: Boolean?,
+): Boolean = appliedForHdr != (currentVideoHdr == true)

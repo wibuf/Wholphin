@@ -104,7 +104,7 @@ class GooseFlixDirectVodClient
                         val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt)
                         val code = response.code
                         if (code != 200) {
-                            Timber.d(
+                            Timber.i(
                                 "DirectVod resolve fallback: itemId=%s http=%d elapsedMs=%d",
                                 itemId,
                                 code,
@@ -135,7 +135,7 @@ class GooseFlixDirectVodClient
                             val reason = parsed.reason?.takeIf { it.isNotBlank() }
                                 ?: parsed.error?.takeIf { it.isNotBlank() }
                                 ?: REASON_INELIGIBLE
-                            Timber.d(
+                            Timber.i(
                                 "DirectVod resolve ineligible: itemId=%s reason=%s elapsedMs=%d",
                                 itemId,
                                 sanitizeReason(reason),
@@ -174,13 +174,13 @@ class GooseFlixDirectVodClient
                 } catch (ex: CancellationException) {
                     throw ex
                 } catch (ex: SocketTimeoutException) {
-                    Timber.d("DirectVod resolve timeout: itemId=%s", itemId)
+                    Timber.i("DirectVod resolve timeout: itemId=%s", itemId)
                     DirectVodResolveResult.Fallback(reason = REASON_TIMEOUT)
                 } catch (ex: InterruptedIOException) {
-                    Timber.d("DirectVod resolve call timeout: itemId=%s", itemId)
+                    Timber.i("DirectVod resolve call timeout: itemId=%s", itemId)
                     DirectVodResolveResult.Fallback(reason = REASON_TIMEOUT)
                 } catch (ex: Exception) {
-                    Timber.d(
+                    Timber.i(
                         "DirectVod resolve network error: itemId=%s error=%s",
                         itemId,
                         ex.javaClass.simpleName,

@@ -261,6 +261,12 @@ configure<ApplicationExtension> {
         create("gooseflixTesting") {
             dimension = "version"
             applicationIdSuffix = ".testing"
+            if (!shouldSign.get()) {
+                // Fork (GooseFlix #1825): local gooseflixTestingRelease builds fall back to the
+                // debug keystore so R8-minified testing APKs upgrade in-place over debug-signed
+                // .testing installs via adb install -r. Never alters defaultRelease signing.
+                signingConfig = signingConfigs.getByName("debug")
+            }
             manifestPlaceholders += mapOf(featureLeanback to false)
             setFeatureFlag(featureUpdate, false)
             setFeatureFlag(featureDiscover, true)

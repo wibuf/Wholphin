@@ -97,7 +97,9 @@ import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -118,6 +120,7 @@ import org.jellyfin.sdk.api.client.extensions.libraryApi
 import org.jellyfin.sdk.api.client.extensions.mediaInfoApi
 import org.jellyfin.sdk.api.client.extensions.mediaSegmentApi
 import org.jellyfin.sdk.api.client.extensions.sessionApi
+import org.jellyfin.sdk.api.client.extensions.subtitleApi
 import org.jellyfin.sdk.api.client.extensions.trickPlayApi
 import org.jellyfin.sdk.api.client.extensions.videoApi
 import org.jellyfin.sdk.api.sockets.subscribe
@@ -127,6 +130,7 @@ import org.jellyfin.sdk.model.api.ImageType
 import org.jellyfin.sdk.model.api.MediaSegmentDto
 import org.jellyfin.sdk.model.api.MediaSegmentType
 import org.jellyfin.sdk.model.api.MediaSourceInfo
+import org.jellyfin.sdk.model.api.MediaStream
 import org.jellyfin.sdk.model.api.MediaStreamType
 import org.jellyfin.sdk.model.api.MediaType
 import org.jellyfin.sdk.model.api.PlayMethod
@@ -213,6 +217,8 @@ class PlaybackViewModel
         private var trackChangeListener: TracksChangedListener? = null
         private var directVodTelemetryListener: DirectVodTelemetryListener? = null
         private var directVodSession: DirectVodPlaybackSession? = null
+        private var prefetchedDirectVodResolve: PrefetchedDirectVodResolve? = null
+        private var loadedExternalSubtitleIndex: Int? = null
         private var pendingTrickplayPrefetch: (() -> Unit)? = null
         private val jobs = mutableListOf<Job>()
         private var subscribeJob: Job? = null
@@ -306,7 +312,9 @@ class PlaybackViewModel
                 (player as? ExoPlayer)?.removeAnalyticsListener(timeline)
 
                 releaseDirectVodTelemetry(sendStop = true)
+                cancelPrefetchedDirectVodResolve()
                 directVodSession = null
+                loadedExternalSubtitleIndex = null
                 pendingTrickplayPrefetch = null
 
                 this@PlaybackViewModel.activityListener?.let {
@@ -450,7 +458,39 @@ class PlaybackViewModel
                     }
                 }
             this.itemId = itemId
+            // Fork (GooseFlix #1825): overlap Direct VOD resolve with Jellyfin getItem() so
+            // resolver latency runs concurrently instead of sequentially after item metadata.
+            cancelPrefetchedDirectVodResolve()
+            val initialDirectVodConfig = buildDirectVodConfig()
+            val requestedBackend =
+                (destination as? Destination.Playback)?.backend
+                    ?: preferences.appPreferences.playbackPreferences.playerBackend
+            val shouldPrefetchDirectVod =
+                destination is Destination.Playback &&
+                    initialDirectVodConfig.enabled &&
+                    !forceTranscoding &&
+                    requestedBackend != PlayerBackend.MPV &&
+                    requestedBackend != PlayerBackend.EXTERNAL_PLAYER
+            if (shouldPrefetchDirectVod) {
+                val metrics = DirectVodStartupMetrics()
+                metrics.markResolveStart()
+                val deferred =
+                    viewModelScope.async(WholphinDispatchers.IO) {
+                        val result =
+                            directVodClient.resolve(
+                                config = initialDirectVodConfig,
+                                itemId = itemId.toString(),
+                                mediaSourceId = null,
+                            )
+                        metrics.markResolveEnd(playbackInfoSkipped = true)
+                        result
+                    }
+                prefetchedDirectVodResolve = PrefetchedDirectVodResolve(itemId, deferred, metrics)
+            }
             val queriedItem = api.libraryApi.getItem(itemId).content
+            if (!queriedItem.type.playable || queriedItem.type.isLiveTvStream) {
+                cancelPrefetchedDirectVodResolve()
+            }
             val playlistItem =
                 if (queriedItem.type.playable) {
                     PlaylistItem.Media(BaseItem(queriedItem, false))
@@ -525,6 +565,9 @@ class PlaybackViewModel
                 } else {
                     playlistItem
                 }
+            if (firstItem.id != itemId) {
+                cancelPrefetchedDirectVodResolve()
+            }
 
             val played =
                 play(
@@ -778,7 +821,10 @@ class PlaybackViewModel
             }
 
         /**
-         * Change which streams (ie audio or subtitle) are active
+         * Change which streams (ie audio or subtitle) are active.
+         *
+         * @return true if a media reload (`player.setMediaItem`) occurred and the caller should
+         * prepare/resume playback; false if handled in-place or aborted due to an error.
          */
         @OptIn(UnstableApi::class)
         internal suspend fun changeStreams(
@@ -793,7 +839,7 @@ class PlaybackViewModel
             allowDirectVod: Boolean = true,
             forceReload: Boolean = false,
             cachedSource: MediaSourceInfo? = null,
-        ): Unit =
+        ): Boolean =
             withContext(WholphinDispatchers.IO) {
                 val itemId = item.id
 
@@ -813,7 +859,7 @@ class PlaybackViewModel
                                 audioIndex = audioIndex,
                                 subtitleIndex = subtitleIndex,
                             )
-                        if (wasSuccessful) return@withContext
+                        if (wasSuccessful) return@withContext false
                     }
                 }
 
@@ -847,31 +893,49 @@ class PlaybackViewModel
                                 sources.firstOrNull()
                             }
                         }
-                val needsExternalSubDeliveryUrl =
-                    subtitleIndex != null &&
-                        preFetchedSource?.mediaStreams?.any { it.index == subtitleIndex && it.isExternal } == true &&
-                        preFetchedSource.findExternalSubtitle(subtitleIndex)?.deliveryUrl.isNullOrBlank()
-                val canBypassPlaybackInfo = preFetchedSource != null && !needsExternalSubDeliveryUrl
-                val startupMetrics = if (shouldAttemptDirectVod) DirectVodStartupMetrics() else null
+                // Fork (GooseFlix #1825): external subtitle URLs are synthesized directly via
+                // api.subtitleApi.getSubtitleUrl(...) when deliveryUrl is null/blank, so
+                // Direct VOD always bypasses Jellyfin /PlaybackInfo when MediaSourceInfo is cached.
+                val canBypassPlaybackInfo = preFetchedSource != null
+                val prefetched =
+                    prefetchedDirectVodResolve?.takeIf { it.itemId == itemId }?.also {
+                        prefetchedDirectVodResolve = null
+                    }
+                if (prefetched != null && (!shouldAttemptDirectVod || !canBypassPlaybackInfo)) {
+                    prefetched.deferred.cancel()
+                }
+                val startupMetrics =
+                    if (shouldAttemptDirectVod) {
+                        prefetched?.metrics ?: DirectVodStartupMetrics()
+                    } else {
+                        null
+                    }
 
                 var directVodEligible: DirectVodResolveResult.Eligible? = null
                 var directVodAttempted = false
                 var resolvedSource: MediaSourceInfo? = null
                 var playSessionId: String? = null
 
-                // Fork (GooseFlix #1822): resolve Direct TorBox VOD *before* Jellyfin
-                // /PlaybackInfo so eligible TorBox .strm items never wait on server-side ffprobe.
-                if (shouldAttemptDirectVod && canBypassPlaybackInfo && preFetchedSource != null) {
+                // Fork (GooseFlix #1822 / #1825): resolve Direct TorBox VOD *before* Jellyfin
+                // /PlaybackInfo (and reuse any overlapped resolve started in init()) so eligible
+                // TorBox .strm items never wait on server-side ffprobe.
+                if (shouldAttemptDirectVod && preFetchedSource != null) {
                     directVodAttempted = true
                     val preDurationTicks = preFetchedSource.runTimeTicks ?: item.data.runTimeTicks ?: 0L
-                    startupMetrics?.markResolveStart()
                     val resolveResult =
-                        directVodClient.resolve(
-                            config = directVodConfig,
-                            itemId = itemId.toString(),
-                            mediaSourceId = preFetchedSource.id ?: sourceId,
-                        )
-                    startupMetrics?.markResolveEnd(playbackInfoSkipped = true)
+                        if (prefetched != null) {
+                            prefetched.deferred.await()
+                        } else {
+                            startupMetrics?.markResolveStart()
+                            val result =
+                                directVodClient.resolve(
+                                    config = directVodConfig,
+                                    itemId = itemId.toString(),
+                                    mediaSourceId = preFetchedSource.id ?: sourceId,
+                                )
+                            startupMetrics?.markResolveEnd(playbackInfoSkipped = true)
+                            result
+                        }
                     when (resolveResult) {
                         is DirectVodResolveResult.Eligible -> {
                             directVodEligible = resolveResult
@@ -948,12 +1012,13 @@ class PlaybackViewModel
                     if (response.errorCode != null) {
                         Timber.e("Error in PostedPlaybackInfo: %s", response.errorCode)
                         _state.update { it.copy(loading = LoadingState.Error(response.errorCode?.serialName)) }
-                        return@withContext
+                        return@withContext false
                     }
                     resolvedSource = response.mediaSources.firstOrNull()
                     playSessionId = response.playSessionId
                 }
 
+                var reloaded = false
                 resolvedSource?.let { source ->
                     val durationTicks = source.runTimeTicks ?: item.data.runTimeTicks ?: 0L
                     if (shouldAttemptDirectVod && !directVodAttempted) {
@@ -1037,7 +1102,7 @@ class PlaybackViewModel
                                     ),
                             )
                         }
-                        return@withContext
+                        return@withContext false
                     }
                     val transcodeType =
                         when {
@@ -1065,19 +1130,28 @@ class PlaybackViewModel
                     val externalSubtitleCount = source.externalSubtitlesCount
 
                     val externalSubtitle =
-                        source.findExternalSubtitle(subtitleIndex)?.let {
+                        source.findExternalSubtitle(subtitleIndex)?.let { stream ->
                             Timber.v("Using externally delivered subtitle tracks %s", subtitleIndex)
-                            it.deliveryUrl?.let { deliveryUrl ->
+                            resolveExternalSubtitleUrl(
+                                itemId = itemId,
+                                source = source,
+                                fallbackSourceId = sourceId,
+                                stream = stream,
+                            )?.let { subtitleUrl ->
+                                val format = resolveExternalSubtitleFormat(stream)
+                                val mimeType =
+                                    subtitleMimeTypes[stream.codec]
+                                        ?: subtitleMimeTypes[stream.codec?.lowercase()]
+                                        ?: subtitleMimeTypes[format]
                                 var flags = 0
-                                if (it.isForced) flags = flags.or(C.SELECTION_FLAG_FORCED)
-                                if (it.isDefault) flags = flags.or(C.SELECTION_FLAG_DEFAULT)
+                                if (stream.isForced) flags = flags.or(C.SELECTION_FLAG_FORCED)
+                                if (stream.isDefault) flags = flags.or(C.SELECTION_FLAG_DEFAULT)
                                 MediaItem.SubtitleConfiguration
-                                    .Builder(
-                                        api.createUrl(deliveryUrl).toUri(),
-                                    ).setId("e:${it.index}")
-                                    .setMimeType(subtitleMimeTypes[it.codec])
-                                    .setLanguage(it.language)
-                                    .setLabel(it.title)
+                                    .Builder(subtitleUrl.toUri())
+                                    .setId("e:${stream.index}")
+                                    .setMimeType(mimeType)
+                                    .setLanguage(stream.language)
+                                    .setLabel(stream.title)
                                     .setSelectionFlags(flags)
                                     .build()
                             }
@@ -1185,31 +1259,71 @@ class PlaybackViewModel
                                 currentPlayback = playback,
                             )
                         }
+                        loadedExternalSubtitleIndex = if (externalSubtitle != null) subtitleIndex else null
                         startupMetrics?.markPrepareStart()
                         timeline.mark("setMediaItem from ${positionMs}ms")
                         player.setMediaItem(
                             mediaItem,
                             positionMs,
                         )
+                        reloaded = true
                         val onFailure: () -> Unit = {
                             if (player is MpvPlayer && externalSubtitle != null) {
                                 // MpvPlayer may change tracks more than once to add external subtitles
                                 trackChangeListener?.let { player.addListener(it) }
                             } else {
+                                val shouldPlay = player.playWhenReady
+                                val activeDirectVod = directVodSession
+                                if (activeDirectVod != null &&
+                                    !activeDirectVod.firstFrameRendered &&
+                                    !activeDirectVod.fallbackTriggered
+                                ) {
+                                    activeDirectVod.fallbackTriggered = true
+                                    directVodSession = null
+                                    releaseDirectVodTelemetry(sendStop = false)
+                                    timeline.mark(
+                                        "RELOAD: direct-vod track-selection fallback (track_selection_reload), " +
+                                            "falling back to Jellyfin direct stream",
+                                    )
+                                    viewModelScope.launchIO {
+                                        directVodClient.sendTelemetry(
+                                            config = activeDirectVod.config,
+                                            payload =
+                                                DirectVodTelemetryRequest(
+                                                    itemId = activeDirectVod.itemId.toString(),
+                                                    event = DirectVodTelemetryEvent.FALLBACK.wireValue,
+                                                    positionTicks =
+                                                        activeDirectVod.startPositionMs.milliseconds.inWholeTicks,
+                                                    durationTicks = activeDirectVod.durationTicks,
+                                                    reason = REASON_TRACK_SELECTION_RELOAD,
+                                                    directPlay = false,
+                                                    clientVersion =
+                                                        activeDirectVod.config.clientVersion.takeIf { it.isNotBlank() },
+                                                ),
+                                        )
+                                    }
+                                }
                                 timeline.mark(
                                     "RELOAD: the file's tracks didn't match audioIndex=$audioIndex subtitleIndex=$subtitleIndex, " +
                                         "asking for a direct stream from ${positionMs}ms (player was at ${player.currentPosition}ms)",
                                 )
                                 viewModelScope.launchIO {
-                                    changeStreams(
-                                        item = item,
-                                        sourceId = sourceId,
-                                        audioIndex = audioIndex,
-                                        subtitleIndex = subtitleIndex,
-                                        positionMs = positionMs,
-                                        enableDirectPlay = false,
-                                        enableDirectStream = true,
-                                    )
+                                    val fallbackReloaded =
+                                        changeStreams(
+                                            item = item,
+                                            sourceId = source.id ?: sourceId,
+                                            audioIndex = audioIndex,
+                                            subtitleIndex = subtitleIndex,
+                                            positionMs = positionMs,
+                                            enableDirectPlay = false,
+                                            enableDirectStream = true,
+                                            allowDirectVod = false,
+                                            forceReload = true,
+                                            cachedSource = source,
+                                        )
+                                    if (fallbackReloaded) {
+                                        prepareAndResumeAfterReload(shouldPlay)
+                                    }
                                 }
                             }
                         }
@@ -1243,11 +1357,12 @@ class PlaybackViewModel
                         }
                     }
                 }
+                return@withContext reloaded
             }
 
         /**
          * If direct playing, can try to switch tracks without playback restarting
-         * Except for external subtitles
+         * (including when an external subtitle is already loaded and unchanged).
          */
         @OptIn(UnstableApi::class)
         private suspend fun changeStreamsDirectPlay(
@@ -1275,8 +1390,12 @@ class PlaybackViewModel
 
                 val source = currentPlayback.mediaSourceInfo
                 val externalSubtitle = source.findExternalSubtitle(subtitleIndex)
+                val externalSubtitleUnchanged =
+                    externalSubtitle != null &&
+                        subtitleIndex == currentPlayback.subtitleIndex &&
+                        loadedExternalSubtitleIndex == subtitleIndex
 
-                if (externalSubtitle == null) {
+                if (externalSubtitle == null || externalSubtitleUnchanged) {
                     val result =
                         withContext(WholphinDispatchers.Main) {
                             TrackSelectionUtils.createTrackSelections(
@@ -1294,6 +1413,8 @@ class PlaybackViewModel
                             it.copy(
                                 currentPlayback =
                                     (it.currentPlayback ?: currentPlayback).copy(
+                                        audioIndex = audioIndex ?: TrackIndex.DISABLED,
+                                        subtitleIndex = subtitleIndex ?: TrackIndex.DISABLED,
                                         tracks = checkForSupport(onMain { player.currentTracks }),
                                     ),
                             )
@@ -1302,10 +1423,58 @@ class PlaybackViewModel
                         return@withContext true
                     }
                 } else {
-                    Timber.v("changeStreams direct play, external subtitle was requested")
+                    Timber.v("changeStreams direct play, different external subtitle was requested")
                 }
                 return@withContext false
             }
+
+        private suspend fun prepareAndResumeAfterReload(shouldPlay: Boolean) {
+            withContext(WholphinDispatchers.Main) {
+                player.prepare()
+                if (shouldPlay) {
+                    player.play()
+                }
+            }
+        }
+
+        internal fun resolveExternalSubtitleFormat(stream: MediaStream): String {
+            val fileName = stream.path?.substringAfterLast('/')?.substringAfterLast('\\')
+            val pathExt =
+                fileName
+                    ?.substringAfterLast('.', "")
+                    ?.takeIf { it.isNotBlank() }
+                    ?.lowercase()
+            if (pathExt != null) return pathExt
+            return when (val codec = stream.codec?.trim()?.lowercase()) {
+                "subrip" -> "srt"
+                "webvtt" -> "vtt"
+                null, "" -> "srt"
+                else -> codec
+            }
+        }
+
+        internal fun resolveExternalSubtitleUrl(
+            itemId: UUID,
+            source: MediaSourceInfo,
+            fallbackSourceId: String?,
+            stream: MediaStream,
+        ): String? {
+            val deliveryUrl = stream.deliveryUrl?.takeIf { it.isNotBlank() }
+            if (deliveryUrl != null) {
+                return api.createUrl(deliveryUrl)
+            }
+            val effectiveSourceId =
+                source.id?.takeIf { it.isNotBlank() }
+                    ?: fallbackSourceId?.takeIf { it.isNotBlank() }
+                    ?: itemId.toString()
+            val format = resolveExternalSubtitleFormat(stream)
+            return api.subtitleApi.getSubtitleUrl(
+                routeItemId = itemId,
+                routeMediaSourceId = effectiveSourceId,
+                routeIndex = stream.index,
+                routeFormat = format,
+            )
+        }
 
         fun changeAudioStream(index: Int) {
             viewModelScope.launchIO {
@@ -1313,11 +1482,7 @@ class PlaybackViewModel
                 if (currentPlayback != null) {
                     Timber.d("Changing audio track to %s", index)
                     saveTrackSelection(index, MediaStreamType.AUDIO)
-                    _state.update {
-                        it.copy(
-                            currentPlayback = it.currentPlayback?.copy(audioIndex = index),
-                        )
-                    }
+                    val (positionMs, shouldPlay) = onMain { player.currentPosition to player.playWhenReady }
 
                     // Resolve ONLY_FORCED to actual track based on new audio language
                     val resolvedSubtitleIndex =
@@ -1329,14 +1494,29 @@ class PlaybackViewModel
                             prefs = preferences,
                         )
 
-                    changeStreams(
-                        item = currentItem.item,
-                        sourceId = currentPlayback.mediaSourceInfo.id,
-                        audioIndex = index,
-                        subtitleIndex = resolvedSubtitleIndex,
-                        positionMs = onMain { player.currentPosition },
-                        enableDirectPlay = true,
-                    )
+                    val reloaded =
+                        changeStreams(
+                            item = currentItem.item,
+                            sourceId = currentPlayback.mediaSourceInfo.id,
+                            audioIndex = index,
+                            subtitleIndex = resolvedSubtitleIndex,
+                            positionMs = positionMs,
+                            enableDirectPlay = true,
+                            cachedSource = currentPlayback.mediaSourceInfo,
+                        )
+                    if (reloaded) {
+                        prepareAndResumeAfterReload(shouldPlay)
+                    } else if (currentPlayback.subtitleIndex == TrackIndex.ONLY_FORCED) {
+                        _state.update {
+                            it.copy(
+                                currentPlayback =
+                                    it.currentPlayback?.copy(
+                                        audioIndex = index,
+                                        subtitleIndex = TrackIndex.ONLY_FORCED,
+                                    ),
+                            )
+                        }
+                    }
                 } else {
                     Timber.w("Trying to change audio, but currentPlayback is null")
                 }
@@ -1349,11 +1529,7 @@ class PlaybackViewModel
                 if (currentPlayback != null) {
                     Timber.d("Changing subtitle track to %s", index)
                     saveTrackSelection(index, MediaStreamType.SUBTITLE)
-                    _state.update {
-                        it.copy(
-                            currentPlayback = it.currentPlayback?.copy(subtitleIndex = index),
-                        )
-                    }
+                    val (positionMs, shouldPlay) = onMain { player.currentPosition to player.playWhenReady }
 
                     // Resolve ONLY_FORCED to actual track index for playback
                     val resolvedIndex =
@@ -1365,14 +1541,25 @@ class PlaybackViewModel
                             prefs = preferences,
                         )
 
-                    changeStreams(
-                        item = currentItem.item,
-                        sourceId = currentPlayback.mediaSourceInfo.id,
-                        audioIndex = currentPlayback.audioIndex,
-                        subtitleIndex = resolvedIndex,
-                        positionMs = onMain { player.currentPosition },
-                        enableDirectPlay = true,
-                    )
+                    val reloaded =
+                        changeStreams(
+                            item = currentItem.item,
+                            sourceId = currentPlayback.mediaSourceInfo.id,
+                            audioIndex = currentPlayback.audioIndex,
+                            subtitleIndex = resolvedIndex,
+                            positionMs = positionMs,
+                            enableDirectPlay = true,
+                            cachedSource = currentPlayback.mediaSourceInfo,
+                        )
+                    if (reloaded) {
+                        prepareAndResumeAfterReload(shouldPlay)
+                    } else if (index == TrackIndex.ONLY_FORCED) {
+                        _state.update {
+                            it.copy(
+                                currentPlayback = it.currentPlayback?.copy(subtitleIndex = index),
+                            )
+                        }
+                    }
                 } else {
                     Timber.w("Trying to change subtitle, but currentPlayback is null")
                 }
@@ -1383,15 +1570,21 @@ class PlaybackViewModel
                 val currentPlayback = state.value.currentPlayback
                 if (currentPlayback != null) {
                     Timber.d("Changing bitrate to %s", newMaxBitrate)
-                    changeStreams(
-                        item = currentItem.item,
-                        sourceId = currentPlayback.mediaSourceInfo.id,
-                        audioIndex = currentPlayback.audioIndex,
-                        subtitleIndex = currentPlayback.subtitleIndex,
-                        positionMs = onMain { player.currentPosition },
-                        enableDirectPlay = true,
-                        maxBitrate = newMaxBitrate,
-                    )
+                    val (positionMs, shouldPlay) = onMain { player.currentPosition to player.playWhenReady }
+                    val reloaded =
+                        changeStreams(
+                            item = currentItem.item,
+                            sourceId = currentPlayback.mediaSourceInfo.id,
+                            audioIndex = currentPlayback.audioIndex,
+                            subtitleIndex = currentPlayback.subtitleIndex,
+                            positionMs = positionMs,
+                            enableDirectPlay = true,
+                            maxBitrate = newMaxBitrate,
+                            cachedSource = currentPlayback.mediaSourceInfo,
+                        )
+                    if (reloaded) {
+                        prepareAndResumeAfterReload(shouldPlay)
+                    }
                 } else {
                     Timber.w("Trying to change bitrate, but currentPlayback is null")
                 }
@@ -2012,6 +2205,11 @@ class PlaybackViewModel
             directVodTelemetryListener = null
         }
 
+        private fun cancelPrefetchedDirectVodResolve() {
+            prefetchedDirectVodResolve?.deferred?.cancel()
+            prefetchedDirectVodResolve = null
+        }
+
         override fun onPlayerError(error: PlaybackException) {
             val activeDirectVod = directVodSession
             if (activeDirectVod != null) {
@@ -2618,6 +2816,12 @@ class PlaybackViewModel
             }
         }
 
+        private data class PrefetchedDirectVodResolve(
+            val itemId: UUID,
+            val deferred: Deferred<DirectVodResolveResult>,
+            val metrics: DirectVodStartupMetrics,
+        )
+
         private data class DirectVodPlaybackSession(
             val itemId: UUID,
             val sourceId: String?,
@@ -2630,4 +2834,8 @@ class PlaybackViewModel
             var firstFrameRendered: Boolean = false,
             var fallbackTriggered: Boolean = false,
         )
+
+        companion object {
+            const val REASON_TRACK_SELECTION_RELOAD = "track_selection_reload"
+        }
     }
