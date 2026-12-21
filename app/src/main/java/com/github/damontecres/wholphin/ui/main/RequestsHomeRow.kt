@@ -76,6 +76,7 @@ fun RequestsHomeRow(
     ItemRow(
         title = row.title.getString(),
         items = entries.map { it.item },
+        itemKey = { "${it.type}:${it.id}" },
         onClickItem = { _, item -> viewModel.open(item) },
         onLongClickItem = { index, _ -> menuFor = entries.getOrNull(index) },
         modifier = modifier,

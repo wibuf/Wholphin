@@ -50,6 +50,7 @@ class UserSwitchListener
                         Timber.d("UserSwitch: %s", user?.id)
                         seerrServerRepository.clear()
                         homeSettingsService.currentSettings.update { HomePageResolvedSettings.EMPTY }
+                        if (BuildConfig.GOOSEFLIX) NewEpisodeSeries.clear()
                         if (user != null) {
                             switchUser(user)
                         }

@@ -5,6 +5,7 @@ import com.github.damontecres.wholphin.data.model.BaseItem
 import com.github.damontecres.wholphin.preferences.HomePagePreferences
 import com.github.damontecres.wholphin.ui.joinNotBlank
 import com.github.damontecres.wholphin.ui.seasonEpisode
+import kotlinx.serialization.Serializable
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
 import java.util.UUID
@@ -20,6 +21,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object NewEpisodeSeries {
     /** What's new about a show standing in for a new episode ("S1 E2 · Name") or season ("Season 2") */
+    @Serializable
     data class NewLabel(
         val text: String,
         val season: Boolean,
@@ -27,6 +29,21 @@ object NewEpisodeSeries {
 
     /** Series id -> what's new, for shows standing in for a new episode or season */
     private val labels = ConcurrentHashMap<UUID, NewLabel>()
+
+    /** Fork: copy of current labels for persisting into the SWR home cache snapshot */
+    fun snapshot(): Map<UUID, NewLabel> = HashMap(labels)
+
+    /** Fork: restore cached labels on cold start so headers show new-episode subtitles immediately */
+    fun hydrate(saved: Map<UUID, NewLabel>) {
+        if (saved.isNotEmpty()) {
+            labels.putAll(saved)
+        }
+    }
+
+    /** Fork: clear in-memory labels on user/server switch or logout so they never bleed across sessions */
+    fun clear() {
+        labels.clear()
+    }
 
     fun enabled(prefs: HomePagePreferences): Boolean = BuildConfig.GOOSEFLIX && !prefs.recentlyAddedEpisodeDetails
 

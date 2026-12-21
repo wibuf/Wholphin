@@ -5,6 +5,7 @@ Every build released from the `gooseflix` branch (what Scuffed installs and publ
 Builds before v1.0.9-63 (2026-10-14) were released from the session branch `claude/tender-johnson-wqvwci`; see the git history and FORK.md for that period.
 
 ## Unreleased (2026-12-20)
+- Home: stale-while-revalidate main-menu cache scoped by `(serverId, userId)` with tiered background revalidation, instant cold-start/resume rendering, offline fallback, and focus-safe Option 1 Recently Added prepending (immediate prepend on unfocused rows, subtle `"N new"` pill on focused rows with auto-commit on blur or Left at tile 0)
 - Fork fixes for upstream sync: initialize `CardInterfacePreferences` defaults for existing `v1.1.2-136+` GooseFlix installs when unset (`AppUpgradeHandler`), and keep fork-only `TitleValueText` in `GameDetailPage.kt` after upstream cleanup (#2352)
 - From upstream Wholphin (main through `b4d635dd`):
   - Translations 2026-12-19 (#2368)

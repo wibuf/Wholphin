@@ -44,6 +44,7 @@ class MyRequests
         @param:StandardOkHttpClient private val okHttpClient: OkHttpClient,
     ) {
         /** One of the user's requests: its id (to remove it), its card, and Media Adder's status */
+        @Serializable
         data class Entry(
             val requestId: Int,
             val item: DiscoverItem,

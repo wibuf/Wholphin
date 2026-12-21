@@ -277,6 +277,9 @@ class ServerRepository
                 apiClient.update(accessToken = null)
             }
             withContext(ioDispatcher) {
+                if (com.github.damontecres.wholphin.BuildConfig.GOOSEFLIX) {
+                    com.github.damontecres.wholphin.services.HomeCacheStore.invalidate(user.serverId, user.id)
+                }
                 serverDao.deleteUser(user.serverId, user.id)
             }
         }
@@ -290,6 +293,9 @@ class ServerRepository
                 apiClient.update(baseUrl = null, accessToken = null)
             }
             withContext(ioDispatcher) {
+                if (com.github.damontecres.wholphin.BuildConfig.GOOSEFLIX) {
+                    com.github.damontecres.wholphin.services.HomeCacheStore.invalidateServer(server.id)
+                }
                 serverDao.deleteServer(server.id)
             }
         }

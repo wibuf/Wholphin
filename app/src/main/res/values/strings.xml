@@ -1139,4 +1139,5 @@
     <string name="direct_play">Direct</string>
     <string name="direct_stream">Direct Stream</string>
     <string name="franchises">Franchises</string>
+    <string name="home_row_new_items">%1$d new</string>
 </resources>
