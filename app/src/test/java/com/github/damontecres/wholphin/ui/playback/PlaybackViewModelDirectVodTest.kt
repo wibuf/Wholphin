@@ -36,6 +36,7 @@ import com.github.damontecres.wholphin.services.directvod.DirectVodTelemetryRequ
 import com.github.damontecres.wholphin.services.directvod.GooseFlixDirectVodClient
 import com.github.damontecres.wholphin.test.TestTracks
 import com.github.damontecres.wholphin.test.movie
+import okhttp3.OkHttpClient
 import com.github.damontecres.wholphin.ui.nav.Destination
 import com.github.damontecres.wholphin.ui.successQueryResult
 import com.github.damontecres.wholphin.ui.successResponse
@@ -266,10 +267,13 @@ class PlaybackViewModelDirectVodTest {
             advanceUntilIdle()
 
             // First playback attempt hands the TorBox stream directly to Media3 with DIRECT_PLAY
+            // and skips Jellyfin /PlaybackInfo completely on the fast path (zero .strm ffprobe delay).
             coVerify(exactly = 1) { mockDirectVodClient.resolve(any(), item.id.toString(), any()) }
+            coVerify(exactly = 0) { mockMediaInfoApi.getPostedPlaybackInfo(any(), any()) }
             Assert.assertEquals(1, capturedMediaItems.size)
             Assert.assertEquals(directCdnUrl, capturedMediaItems[0].localConfiguration?.uri.toString())
             Assert.assertEquals(PlayMethod.DIRECT_PLAY, vm.state.value.currentPlayback?.playMethod)
+            Assert.assertFalse(vm.state.value.currentPlayback?.playSessionId.isNullOrBlank())
             Assert.assertEquals(LoadingState.Success, vm.state.value.loading)
 
             // Simulate a pre-first-frame Media3 player error -> silent fallback to stock Jellyfin
@@ -292,8 +296,62 @@ class PlaybackViewModelDirectVodTest {
             Assert.assertEquals(DirectVodTelemetryEvent.FALLBACK.wireValue, telemetrySlot.captured.event)
             Assert.assertFalse(telemetrySlot.captured.directPlay)
             Assert.assertTrue(telemetrySlot.captured.reason.orEmpty().startsWith("player_error_"))
-            // Resolver is NOT re-called during fallback
+            // Resolver is NOT re-called during fallback; stock Jellyfin /PlaybackInfo IS called once
             coVerify(exactly = 1) { mockDirectVodClient.resolve(any(), item.id.toString(), any()) }
+            coVerify(exactly = 1) { mockMediaInfoApi.getPostedPlaybackInfo(any(), any()) }
             verify(atLeast = 2) { mockPlayer.prepare() }
         }
+
+    @Test
+    fun `resolver fallback seamlessly falls through to jellyfin playback info and stock stream`() =
+        runTest(testDispatcher) {
+            val item = movie()
+            coEvery { mockLibraryApi.getItem(item.id) } returns successResponse(item)
+            setupPreferences {
+                directTorboxVodEnabled = true
+                directTorboxVodScuffedUrl = "https://add.beefmc.com"
+            }
+            coEvery { mockDirectVodClient.resolve(any(), item.id.toString(), any()) } returns
+                DirectVodResolveResult.Fallback(reason = "not_torbox", httpCode = 200)
+
+            val telemetrySlot = slot<DirectVodTelemetryRequest>()
+            coEvery { mockDirectVodClient.sendTelemetry(any(), capture(telemetrySlot)) } returns true
+
+            val mediaItemSlot = slot<MediaItem>()
+            every { mockPlayer.setMediaItem(capture(mediaItemSlot), any<Long>()) } returns Unit
+
+            val vm = createVm(item.id)
+            vm.initJob.join()
+            advanceUntilIdle()
+
+            coVerify(exactly = 1) { mockDirectVodClient.resolve(any(), item.id.toString(), any()) }
+            coVerify(exactly = 1) { mockMediaInfoApi.getPostedPlaybackInfo(any(), any()) }
+            Assert.assertEquals(jellyfinStreamUrl, mediaItemSlot.captured.localConfiguration?.uri.toString())
+            Assert.assertEquals(DirectVodTelemetryEvent.FALLBACK.wireValue, telemetrySlot.captured.event)
+            Assert.assertEquals("not_torbox", telemetrySlot.captured.reason)
+            Assert.assertFalse(telemetrySlot.captured.directPlay)
+        }
+
+    @Test
+    fun `player factory video okhttp client and load control configure redirects timeouts and fast startup buffers`() {
+        val base = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).build()
+        val videoClient = PlayerFactory.buildVideoOkHttpClient(base)
+
+        Assert.assertTrue("Cross-protocol CDN redirects must be enabled", videoClient.followRedirects)
+        Assert.assertTrue("SSL redirects must be enabled", videoClient.followSslRedirects)
+        Assert.assertEquals(PlayerFactory.VIDEO_CONNECT_TIMEOUT_SECONDS * 1_000, videoClient.connectTimeoutMillis.toLong())
+        Assert.assertEquals(PlayerFactory.VIDEO_READ_TIMEOUT_SECONDS * 1_000, videoClient.readTimeoutMillis.toLong())
+        Assert.assertEquals(PlayerFactory.VIDEO_WRITE_TIMEOUT_SECONDS * 1_000, videoClient.writeTimeoutMillis.toLong())
+        Assert.assertEquals("Streaming video client must not impose a finite callTimeout", 0, videoClient.callTimeoutMillis)
+
+        val dataSourceFactory = PlayerFactory.createVideoDataSourceFactory(mockContext, videoClient)
+        Assert.assertNotNull(dataSourceFactory)
+
+        val loadControl = PlayerFactory.createVideoLoadControl()
+        Assert.assertNotNull(loadControl)
+        Assert.assertTrue(PlayerFactory.VIDEO_BUFFER_FOR_PLAYBACK_MS < 1_000)
+        Assert.assertTrue(PlayerFactory.VIDEO_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS < 2_000)
+        Assert.assertTrue(PlayerFactory.VIDEO_MIN_BUFFER_MS >= 30_000)
+        Assert.assertTrue(PlayerFactory.VIDEO_MAX_BUFFER_MS >= PlayerFactory.VIDEO_MIN_BUFFER_MS)
+    }
 }

@@ -11,6 +11,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.LoadEventInfo
 import androidx.media3.exoplayer.source.MediaLoadData
+import com.github.damontecres.wholphin.services.directvod.GooseFlixDirectVodClient
 import timber.log.Timber
 import java.io.IOException
 
@@ -93,7 +94,8 @@ class PlaybackTimeline(
 
     override fun onRenderedFirstFrame() = log("first frame")
 
-    override fun onPlayerError(error: PlaybackException) = log("ERROR ${error.errorCodeName}: ${error.cause ?: error.message}")
+    override fun onPlayerError(error: PlaybackException) =
+        log("ERROR ${error.errorCodeName}: ${GooseFlixDirectVodClient.redactForLog((error.cause ?: error.message).toString())}")
 
     override fun onLoadStarted(
         eventTime: AnalyticsListener.EventTime,
@@ -114,7 +116,10 @@ class PlaybackTimeline(
         mediaLoadData: MediaLoadData,
         error: IOException,
         wasCanceled: Boolean,
-    ) = log("load error (player retries) ${loadEventInfo.uri.lastPathSegment}: ${error.javaClass.simpleName} ${error.message}")
+    ) = log(
+        "load error (player retries) ${safeUriLabel(loadEventInfo)}: " +
+            "${error.javaClass.simpleName} ${GooseFlixDirectVodClient.redactForLog(error.message.orEmpty())}",
+    )
 
     override fun onDroppedVideoFrames(
         eventTime: AnalyticsListener.EventTime,
@@ -143,7 +148,17 @@ class PlaybackTimeline(
             }
         val span =
             if (data.mediaStartTimeMs != C.TIME_UNSET) " ${data.mediaStartTimeMs}-${data.mediaEndTimeMs}ms" else ""
-        return "${info.uri.lastPathSegment ?: info.uri} $kind/${trackType(data.trackType)}$span"
+        return "${safeUriLabel(info)} $kind/${trackType(data.trackType)}$span"
+    }
+
+    private fun safeUriLabel(info: LoadEventInfo): String {
+        val segment = info.uri.lastPathSegment
+        return if (!segment.isNullOrBlank()) {
+            // Avoid logging signed query parameters or full CDN URLs
+            segment.substringBefore('?')
+        } else {
+            "<stream>"
+        }
     }
 
     companion object {

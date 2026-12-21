@@ -12,8 +12,10 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences
 import androidx.media3.common.util.ExperimentalApi
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.Renderer
@@ -26,6 +28,7 @@ import androidx.media3.exoplayer.video.VideoRendererEventListener
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.ExtractorsFactory
 import androidx.media3.session.MediaSession
+import com.github.damontecres.wholphin.BuildConfig
 import com.github.damontecres.wholphin.mpv.MpvPlayer
 import com.github.damontecres.wholphin.preferences.AppPreferences
 import com.github.damontecres.wholphin.preferences.AssPlaybackMode
@@ -52,6 +55,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import timber.log.Timber
 import java.lang.reflect.Constructor
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -120,7 +124,16 @@ class PlayerFactory
                                 MediaExtensionStatus.MES_DISABLED -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
                                 else -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
                             }
-                        val dataSourceFactory = DefaultDataSource.Factory(context)
+                        val dataSourceFactory: DataSource.Factory =
+                            if (BuildConfig.GOOSEFLIX) {
+                                // Fork (GooseFlix #1822): OkHttp-backed video transport gives
+                                // connection pooling, HTTP/2 + TLS reuse across MKV Cues/Range
+                                // seeks, and automatic cross-protocol CDN redirects without leaking
+                                // Jellyfin auth headers to non-Jellyfin hosts.
+                                createVideoDataSourceFactory(context, videoOkHttpClient)
+                            } else {
+                                DefaultDataSource.Factory(context)
+                            }
                         val extractorsFactory = createExtractorsFactory()
 
                         // Applied outermost so that a profile 7 track is advertised as 8.1 whichever
@@ -171,11 +184,19 @@ class PlayerFactory
                                 disableAudioOffload = disableAudioOffload,
                             )
 
-                        ExoPlayer
-                            .Builder(context)
-                            .setMediaSourceFactory(mediaSourceFactory)
-                            .setRenderersFactory(renderersFactory)
-                            .setTrackSelector(trackSelector)
+                        val exoBuilder =
+                            ExoPlayer
+                                .Builder(context)
+                                .setMediaSourceFactory(mediaSourceFactory)
+                                .setRenderersFactory(renderersFactory)
+                                .setTrackSelector(trackSelector)
+                        if (BuildConfig.GOOSEFLIX) {
+                            // Fork (GooseFlix #1822): lower initial playback & rebuffer startup
+                            // thresholds for fast first frame on high-bitrate 4K/HDR MKVs while
+                            // preserving 30-50s steady-state buffering and mid-file seekability.
+                            exoBuilder.setLoadControl(createVideoLoadControl())
+                        }
+                        exoBuilder
                             .build()
                             .apply {
                                 assHandler?.init(this)
@@ -273,6 +294,55 @@ class PlayerFactory
                 .Builder(context, player)
                 .setCallback(TrustAllControllersCallback)
                 .build()
+
+        // Fork (GooseFlix #1822): shared OkHttp client for video playback derived from
+        // authOkHttpClient (which only attaches Jellyfin Authorization to the Jellyfin host,
+        // keeping TorBox CDN requests strictly unauthenticated).
+        private val videoOkHttpClient: OkHttpClient by lazy {
+            buildVideoOkHttpClient(authOkHttpClient)
+        }
+
+        companion object {
+            const val VIDEO_CONNECT_TIMEOUT_SECONDS = 15L
+            const val VIDEO_READ_TIMEOUT_SECONDS = 30L
+            const val VIDEO_WRITE_TIMEOUT_SECONDS = 15L
+
+            const val VIDEO_MIN_BUFFER_MS = 30_000
+            const val VIDEO_MAX_BUFFER_MS = 50_000
+            const val VIDEO_BUFFER_FOR_PLAYBACK_MS = 750
+            const val VIDEO_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 1_500
+
+            internal fun buildVideoOkHttpClient(baseClient: OkHttpClient): OkHttpClient =
+                baseClient
+                    .newBuilder()
+                    .followRedirects(true)
+                    .followSslRedirects(true)
+                    .connectTimeout(VIDEO_CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                    .readTimeout(VIDEO_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                    .writeTimeout(VIDEO_WRITE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                    .callTimeout(0L, TimeUnit.MILLISECONDS)
+                    .build()
+
+            internal fun createVideoDataSourceFactory(
+                context: Context,
+                videoHttpClient: OkHttpClient,
+            ): DataSource.Factory =
+                DefaultDataSource.Factory(
+                    context,
+                    OkHttpDataSource.Factory(videoHttpClient),
+                )
+
+            internal fun createVideoLoadControl(): DefaultLoadControl =
+                DefaultLoadControl
+                    .Builder()
+                    .setBufferDurationsMs(
+                        VIDEO_MIN_BUFFER_MS,
+                        VIDEO_MAX_BUFFER_MS,
+                        VIDEO_BUFFER_FOR_PLAYBACK_MS,
+                        VIDEO_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
+                    ).setPrioritizeTimeOverSizeThresholds(false)
+                    .build()
+        }
     }
 
 /**

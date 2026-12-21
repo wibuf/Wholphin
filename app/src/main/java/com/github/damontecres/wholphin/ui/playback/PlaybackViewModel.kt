@@ -64,6 +64,7 @@ import com.github.damontecres.wholphin.services.StreamChoiceService
 import com.github.damontecres.wholphin.services.UserPreferencesService
 import com.github.damontecres.wholphin.services.directvod.DirectVodConfig
 import com.github.damontecres.wholphin.services.directvod.DirectVodResolveResult
+import com.github.damontecres.wholphin.services.directvod.DirectVodStartupMetrics
 import com.github.damontecres.wholphin.services.directvod.DirectVodTelemetryEvent
 import com.github.damontecres.wholphin.services.directvod.DirectVodTelemetryListener
 import com.github.damontecres.wholphin.services.directvod.DirectVodTelemetryRequest
@@ -125,6 +126,7 @@ import org.jellyfin.sdk.model.api.BaseItemKind
 import org.jellyfin.sdk.model.api.ImageType
 import org.jellyfin.sdk.model.api.MediaSegmentDto
 import org.jellyfin.sdk.model.api.MediaSegmentType
+import org.jellyfin.sdk.model.api.MediaSourceInfo
 import org.jellyfin.sdk.model.api.MediaStreamType
 import org.jellyfin.sdk.model.api.MediaType
 import org.jellyfin.sdk.model.api.PlayMethod
@@ -211,6 +213,7 @@ class PlaybackViewModel
         private var trackChangeListener: TracksChangedListener? = null
         private var directVodTelemetryListener: DirectVodTelemetryListener? = null
         private var directVodSession: DirectVodPlaybackSession? = null
+        private var pendingTrickplayPrefetch: (() -> Unit)? = null
         private val jobs = mutableListOf<Job>()
         private var subscribeJob: Job? = null
 
@@ -304,6 +307,7 @@ class PlaybackViewModel
 
                 releaseDirectVodTelemetry(sendStop = true)
                 directVodSession = null
+                pendingTrickplayPrefetch = null
 
                 this@PlaybackViewModel.activityListener?.let {
                     it.release()
@@ -712,14 +716,24 @@ class PlaybackViewModel
                             ?.firstOrNull()
                     }
 
+                pendingTrickplayPrefetch = null
                 trickPlayInfo?.let { trickplayInfo ->
                     mediaSource.runTimeTicks?.ticks?.let { duration ->
-                        viewModelScope.launchIO {
-                            prefetchTrickplay(
-                                duration,
-                                trickplayInfo,
-                                mediaSource.id?.toUUIDOrNull(),
-                            )
+                        val startPrefetch: () -> Unit = {
+                            viewModelScope.launchIO {
+                                prefetchTrickplay(
+                                    duration,
+                                    trickplayInfo,
+                                    mediaSource.id?.toUUIDOrNull(),
+                                )
+                            }
+                        }
+                        if (BuildConfig.GOOSEFLIX && preferences.appPreferences.playbackPreferences.directTorboxVodEnabled) {
+                            // Fork (GooseFlix #1822): defer trickplay tile downloads until after
+                            // first frame so startup bandwidth goes entirely to Direct VOD MKV data.
+                            pendingTrickplayPrefetch = startPrefetch
+                        } else {
+                            startPrefetch()
                         }
                     }
                 }
@@ -750,6 +764,7 @@ class PlaybackViewModel
                         sourceId = mediaSource?.id,
                         enableDirectPlay = !transcodeOnly,
                         enableDirectStream = !transcodeOnly,
+                        cachedSource = mediaSource,
                     )
                     player.prepare()
                     player.play()
@@ -777,6 +792,7 @@ class PlaybackViewModel
             maxBitrate: Long = this.state.value.maxBitrate,
             allowDirectVod: Boolean = true,
             forceReload: Boolean = false,
+            cachedSource: MediaSourceInfo? = null,
         ): Unit =
             withContext(WholphinDispatchers.IO) {
                 val itemId = item.id
@@ -811,81 +827,160 @@ class PlaybackViewModel
                     positionMs,
                     maxBitrate,
                 )
-                timeline.mark(
-                    "requesting playback info: audioIndex=$audioIndex subtitleIndex=$subtitleIndex " +
-                        "directPlay=$enableDirectPlay directStream=$enableDirectStream position=${positionMs}ms",
-                )
                 _state.update { it.copy(maxBitrate = maxBitrate) }
 
-                val response by
-                    api.mediaInfoApi
-                        .getPostedPlaybackInfo(
-                            itemId,
-                            PlaybackInfoDto(
-                                startTimeTicks = null,
-                                deviceProfile =
-                                    if (currentPlayer.value!!.backend == PlayerBackend.EXO_PLAYER) {
-                                        deviceProfileService.getOrCreateDeviceProfile(
-                                            preferences.appPreferences,
-                                            serverRepository.currentServer?.serverVersion,
-                                        )
-                                    } else {
-                                        mpvDeviceProfile(
-                                            supportsAVCHigh10 =
-                                                !BuildConfig.GOOSEFLIX || deviceProfileService.supportsAVCHigh10,
-                                        )
-                                    },
-                                maxAudioChannels = null,
-                                audioStreamIndex = audioIndex,
-                                subtitleStreamIndex = subtitleIndex,
-                                mediaSourceId = sourceId,
-                                alwaysBurnInSubtitleWhenTranscoding = false,
-                                maxStreamingBitrate = maxBitrate.toInt(),
-                                enableDirectPlay = enableDirectPlay,
-                                enableDirectStream = enableDirectStream,
-                                allowVideoStreamCopy = enableDirectStream,
-                                allowAudioStreamCopy = enableDirectStream,
-                                enableTranscoding = true,
-                                autoOpenLiveStream = true,
-                            ),
+                val directVodConfig = buildDirectVodConfig()
+                val shouldAttemptDirectVod =
+                    allowDirectVod &&
+                        directVodConfig.enabled &&
+                        !item.type.isLiveTvStream &&
+                        enableDirectPlay &&
+                        !forceTranscoding &&
+                        currentPlayer.value?.backend == PlayerBackend.EXO_PLAYER
+                val startPositionMs = positionMs.takeIf { it > 0L && it != C.TIME_UNSET } ?: 0L
+                val preFetchedSource =
+                    cachedSource
+                        ?: item.data.mediaSources?.let { sources ->
+                            if (sourceId != null) {
+                                sources.firstOrNull { it.id == sourceId } ?: sources.firstOrNull()
+                            } else {
+                                sources.firstOrNull()
+                            }
+                        }
+                val needsExternalSubDeliveryUrl =
+                    subtitleIndex != null &&
+                        preFetchedSource?.mediaStreams?.any { it.index == subtitleIndex && it.isExternal } == true &&
+                        preFetchedSource.findExternalSubtitle(subtitleIndex)?.deliveryUrl.isNullOrBlank()
+                val canBypassPlaybackInfo = preFetchedSource != null && !needsExternalSubDeliveryUrl
+                val startupMetrics = if (shouldAttemptDirectVod) DirectVodStartupMetrics() else null
+
+                var directVodEligible: DirectVodResolveResult.Eligible? = null
+                var directVodAttempted = false
+                var resolvedSource: MediaSourceInfo? = null
+                var playSessionId: String? = null
+
+                // Fork (GooseFlix #1822): resolve Direct TorBox VOD *before* Jellyfin
+                // /PlaybackInfo so eligible TorBox .strm items never wait on server-side ffprobe.
+                if (shouldAttemptDirectVod && canBypassPlaybackInfo && preFetchedSource != null) {
+                    directVodAttempted = true
+                    val preDurationTicks = preFetchedSource.runTimeTicks ?: item.data.runTimeTicks ?: 0L
+                    startupMetrics?.markResolveStart()
+                    val resolveResult =
+                        directVodClient.resolve(
+                            config = directVodConfig,
+                            itemId = itemId.toString(),
+                            mediaSourceId = preFetchedSource.id ?: sourceId,
                         )
-                if (response.errorCode != null) {
-                    Timber.e("Error in PostedPlaybackInfo: %s", response.errorCode)
-                    _state.update { it.copy(loading = LoadingState.Error(response.errorCode?.serialName)) }
-                    return@withContext
+                    startupMetrics?.markResolveEnd(playbackInfoSkipped = true)
+                    when (resolveResult) {
+                        is DirectVodResolveResult.Eligible -> {
+                            directVodEligible = resolveResult
+                            resolvedSource = preFetchedSource
+                            playSessionId = UUID.randomUUID().toString().replace("-", "")
+                            timeline.mark(
+                                "direct-vod eligible (playbackInfo skipped): container=${resolveResult.container} " +
+                                    "expiresIn=${resolveResult.expiresInSeconds}s resolveMs=${startupMetrics?.resolveMs}",
+                            )
+                        }
+
+                        is DirectVodResolveResult.Fallback -> {
+                            timeline.mark(
+                                "direct-vod fallback (${resolveResult.reason}, resolveMs=${startupMetrics?.resolveMs}), " +
+                                    "using stock Jellyfin",
+                            )
+                            viewModelScope.launchIO {
+                                directVodClient.sendTelemetry(
+                                    config = directVodConfig,
+                                    payload =
+                                        DirectVodTelemetryRequest(
+                                            itemId = itemId.toString(),
+                                            event = DirectVodTelemetryEvent.FALLBACK.wireValue,
+                                            positionTicks = startPositionMs.milliseconds.inWholeTicks,
+                                            durationTicks = preDurationTicks,
+                                            reason = resolveResult.reason,
+                                            directPlay = false,
+                                            clientVersion =
+                                                directVodConfig.clientVersion.takeIf { it.isNotBlank() },
+                                        ),
+                                )
+                            }
+                        }
+                    }
                 }
-                val source = response.mediaSources.firstOrNull()
-                source?.let { source ->
-                    val directVodConfig = buildDirectVodConfig()
-                    val shouldAttemptDirectVod =
-                        allowDirectVod &&
-                            directVodConfig.enabled &&
-                            !item.type.isLiveTvStream &&
-                            enableDirectPlay &&
-                            !forceTranscoding &&
-                            currentPlayer.value?.backend == PlayerBackend.EXO_PLAYER
+
+                if (resolvedSource == null) {
+                    timeline.mark(
+                        "requesting playback info: audioIndex=$audioIndex subtitleIndex=$subtitleIndex " +
+                            "directPlay=$enableDirectPlay directStream=$enableDirectStream position=${positionMs}ms",
+                    )
+                    val response by
+                        api.mediaInfoApi
+                            .getPostedPlaybackInfo(
+                                itemId,
+                                PlaybackInfoDto(
+                                    startTimeTicks = null,
+                                    deviceProfile =
+                                        if (currentPlayer.value!!.backend == PlayerBackend.EXO_PLAYER) {
+                                            deviceProfileService.getOrCreateDeviceProfile(
+                                                preferences.appPreferences,
+                                                serverRepository.currentServer?.serverVersion,
+                                            )
+                                        } else {
+                                            mpvDeviceProfile(
+                                                supportsAVCHigh10 =
+                                                    !BuildConfig.GOOSEFLIX || deviceProfileService.supportsAVCHigh10,
+                                            )
+                                        },
+                                    maxAudioChannels = null,
+                                    audioStreamIndex = audioIndex,
+                                    subtitleStreamIndex = subtitleIndex,
+                                    mediaSourceId = sourceId,
+                                    alwaysBurnInSubtitleWhenTranscoding = false,
+                                    maxStreamingBitrate = maxBitrate.toInt(),
+                                    enableDirectPlay = enableDirectPlay,
+                                    enableDirectStream = enableDirectStream,
+                                    allowVideoStreamCopy = enableDirectStream,
+                                    allowAudioStreamCopy = enableDirectStream,
+                                    enableTranscoding = true,
+                                    autoOpenLiveStream = true,
+                                ),
+                            )
+                    if (response.errorCode != null) {
+                        Timber.e("Error in PostedPlaybackInfo: %s", response.errorCode)
+                        _state.update { it.copy(loading = LoadingState.Error(response.errorCode?.serialName)) }
+                        return@withContext
+                    }
+                    resolvedSource = response.mediaSources.firstOrNull()
+                    playSessionId = response.playSessionId
+                }
+
+                resolvedSource?.let { source ->
                     val durationTicks = source.runTimeTicks ?: item.data.runTimeTicks ?: 0L
-                    val startPositionMs = positionMs.takeIf { it > 0L && it != C.TIME_UNSET } ?: 0L
-                    val directVodEligible =
-                        if (shouldAttemptDirectVod) {
-                            when (
-                                val resolveResult =
-                                    directVodClient.resolve(
-                                        config = directVodConfig,
-                                        itemId = itemId.toString(),
-                                        mediaSourceId = source.id ?: sourceId,
-                                    )
-                            ) {
+                    if (shouldAttemptDirectVod && !directVodAttempted) {
+                        startupMetrics?.markResolveStart()
+                        val resolveResult =
+                            directVodClient.resolve(
+                                config = directVodConfig,
+                                itemId = itemId.toString(),
+                                mediaSourceId = source.id ?: sourceId,
+                            )
+                        startupMetrics?.markResolveEnd(playbackInfoSkipped = false)
+                        directVodEligible =
+                            when (resolveResult) {
                                 is DirectVodResolveResult.Eligible -> {
                                     timeline.mark(
                                         "direct-vod eligible: container=${resolveResult.container} " +
-                                            "expiresIn=${resolveResult.expiresInSeconds}s",
+                                            "expiresIn=${resolveResult.expiresInSeconds}s " +
+                                            "preResolveMs=${startupMetrics?.preResolveMs} resolveMs=${startupMetrics?.resolveMs}",
                                     )
                                     resolveResult
                                 }
 
                                 is DirectVodResolveResult.Fallback -> {
-                                    timeline.mark("direct-vod fallback (${resolveResult.reason}), using stock Jellyfin")
+                                    timeline.mark(
+                                        "direct-vod fallback (${resolveResult.reason}, resolveMs=${startupMetrics?.resolveMs}), " +
+                                            "using stock Jellyfin",
+                                    )
                                     viewModelScope.launchIO {
                                         directVodClient.sendTelemetry(
                                             config = directVodConfig,
@@ -905,9 +1000,7 @@ class PlaybackViewModel
                                     null
                                 }
                             }
-                        } else {
-                            null
-                        }
+                    }
 
                     val mediaUrl =
                         directVodEligible?.streamUrl
@@ -921,7 +1014,7 @@ class PlaybackViewModel
                                         mediaSourceId = source.id,
                                         static = true,
                                         tag = source.eTag,
-                                        playSessionId = response.playSessionId,
+                                        playSessionId = playSessionId,
                                         // For live TV the playback info request above has already
                                         // opened the stream. Without its id the server cannot find
                                         // it, so it resolves the channel's raw source all over again
@@ -1022,7 +1115,7 @@ class PlaybackViewModel
                             tracks = listOf(),
                             backend = currentPlayer.value!!.backend,
                             playMethod = transcodeType,
-                            playSessionId = response.playSessionId,
+                            playSessionId = playSessionId,
                             liveStreamId = source.liveStreamId,
                             mediaSourceInfo = source,
                             audioIndex = audioIndex ?: TrackIndex.DISABLED,
@@ -1068,6 +1161,7 @@ class PlaybackViewModel
                                     startPositionMs = startPositionMs,
                                     durationTicks = durationTicks,
                                     config = directVodConfig,
+                                    startupMetrics = startupMetrics,
                                 )
                             val listener =
                                 DirectVodTelemetryListener(
@@ -1077,6 +1171,7 @@ class PlaybackViewModel
                                     durationTicks = durationTicks,
                                     player = player,
                                     scope = viewModelScope,
+                                    startupMetrics = startupMetrics,
                                 )
                             player.addListener(listener)
                             directVodTelemetryListener = listener
@@ -1090,6 +1185,7 @@ class PlaybackViewModel
                                 currentPlayback = playback,
                             )
                         }
+                        startupMetrics?.markPrepareStart()
                         timeline.mark("setMediaItem from ${positionMs}ms")
                         player.setMediaItem(
                             mediaItem,
@@ -1370,6 +1466,7 @@ class PlaybackViewModel
                 Player.STATE_READY -> {
                     liveTvStarted = true
                     cancelLiveTvStallWatchdog()
+                    directVodSession?.startupMetrics?.markReady()
                 }
 
                 Player.STATE_IDLE -> {
@@ -1875,7 +1972,17 @@ class PlaybackViewModel
         }
 
         override fun onRenderedFirstFrame() {
-            directVodSession?.firstFrameRendered = true
+            pendingTrickplayPrefetch?.let { prefetch ->
+                pendingTrickplayPrefetch = null
+                prefetch()
+            }
+            directVodSession?.let { session ->
+                session.firstFrameRendered = true
+                session.startupMetrics?.let { metrics ->
+                    metrics.markFirstFrame()
+                    timeline.mark(metrics.toLogSummary(session.itemId.toString()))
+                }
+            }
         }
 
         private fun buildDirectVodConfig(): DirectVodConfig {
@@ -2519,6 +2626,7 @@ class PlaybackViewModel
             val startPositionMs: Long,
             val durationTicks: Long,
             val config: DirectVodConfig,
+            val startupMetrics: DirectVodStartupMetrics? = null,
             var firstFrameRendered: Boolean = false,
             var fallbackTriggered: Boolean = false,
         )
