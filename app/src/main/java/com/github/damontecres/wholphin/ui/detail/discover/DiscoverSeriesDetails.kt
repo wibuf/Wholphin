@@ -38,8 +38,10 @@ import com.github.damontecres.wholphin.data.model.BaseItem
 import com.github.damontecres.wholphin.data.model.DiscoverItem
 import com.github.damontecres.wholphin.data.model.DiscoverRating
 import com.github.damontecres.wholphin.data.model.SeerrAvailability
+import com.github.damontecres.wholphin.data.model.SeerrPermission
 import com.github.damontecres.wholphin.data.model.Trailer
 import com.github.damontecres.wholphin.data.model.canRequestTv
+import com.github.damontecres.wholphin.data.model.hasPermission
 import com.github.damontecres.wholphin.preferences.UserPreferences
 import com.github.damontecres.wholphin.services.SeerrUserConfig
 import com.github.damontecres.wholphin.services.TrailerService
@@ -141,7 +143,12 @@ fun DiscoverSeriesDetails(
                         )
                 },
                 trailerOnClick = {
-                    TrailerService.onClick(context, it, viewModel::navigateTo)
+                    TrailerService.onClick(
+                        context,
+                        it,
+                        viewModel::navigateTo,
+                        preferences.appPreferences.interfacePreferences.trailerApp,
+                    )
                 },
                 trailers = state.trailers,
                 requestOnClick = {
@@ -155,6 +162,7 @@ fun DiscoverSeriesDetails(
                 },
                 onLongClickPerson = { _, _ -> },
                 onLongClickSimilar = { _, _ -> },
+                toggleBlocklistOnClick = { viewModel.toggleBlocklist() },
             )
         }
     }
@@ -233,6 +241,7 @@ fun DiscoverSeriesDetailsContent(
     onClickPerson: (DiscoverItem) -> Unit,
     onLongClickPerson: (Int, DiscoverItem) -> Unit,
     onLongClickSimilar: (Int, DiscoverItem) -> Unit,
+    toggleBlocklistOnClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -285,6 +294,7 @@ fun DiscoverSeriesDetailsContent(
                             cancelOnClick = cancelOnClick,
                             moreOnClick = moreOnClick,
                             goToOnClick = goToOnClick,
+                            toggleBlocklistOnClick = toggleBlocklistOnClick,
                             buttonOnFocusChanged = {
                                 if (it.isFocused) {
                                     position = HEADER_ROW
@@ -295,6 +305,7 @@ fun DiscoverSeriesDetailsContent(
                             },
                             canRequest = userConfig.canRequestTv,
                             canCancel = canCancel,
+                            canManageBlocklist = userConfig.hasPermission(SeerrPermission.MANAGE_BLOCKLIST),
                             trailers = trailers,
                             trailerOnClick = trailerOnClick,
                             modifier =

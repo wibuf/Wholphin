@@ -4,6 +4,30 @@ Every build released from the `gooseflix` branch (what Scuffed installs and publ
 
 Builds before v1.0.9-63 (2026-10-14) were released from the session branch `claude/tender-johnson-wqvwci`; see the git history and FORK.md for that period.
 
+## Unreleased (2026-12-20)
+- Fork fixes for upstream sync: initialize `CardInterfacePreferences` defaults for existing `v1.1.2-136+` GooseFlix installs when unset (`AppUpgradeHandler`), and keep fork-only `TitleValueText` in `GameDetailPage.kt` after upstream cleanup (#2352)
+- From upstream Wholphin (main through `b4d635dd`):
+  - Translations 2026-12-19 (#2368)
+  - Align playback controls text & add play method indicator (#2336)
+  - Open trailers in any YouTube client and choose the app in settings (#2276)
+  - Fix starting playback from URL intents (#2354)
+  - Code cleanup (#2352) & several bug fixes (#2353)
+  - Fixes & improvements to Seerr discover grid pages (#2335)
+  - Update Gradle to v9.9.3 (#2183), compileSdk 37.1, AGP 9.5.3, and dependencies (#2327, #1987, #2240)
+  - Customize card overlays (#2281)
+  - Add settings to override detected AVC & HEVC levels (#2320)
+  - Option to add filtered & sorted library to the home page (#2297)
+  - Fix Home row requests continuing after Home reloads (#2196)
+  - Fix end time and remaining time shown before playback is loaded (#2037)
+  - Load launcher images when server is on http instead of https (#2162)
+  - Add experimental option to direct play DOVIInvalid Dolby Vision files (#2065)
+  - Handle letter position for descending sort in collection view (#2019)
+  - Fix slideshow images not filling screen (#2305)
+
+## v1.1.2-138 (2026-12-10)
+- Franchises: hide clock, fix portrait initials bleed, refresh on return (GooseFlix #1782)
+- Franchises: native watch-guide screen backed by Scuffed (GooseFlix #1779)
+
 ## v1.1.2-136 (2026-12-09)
 - Documentation only, no app changes: FORK.md (shipping, Scuffed's install and publish flow,
   Google Play, the server pieces the app uses, upstream sync lessons), CLAUDE.md, HANDOFF.md and

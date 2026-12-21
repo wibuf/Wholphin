@@ -1,6 +1,5 @@
 package com.github.damontecres.wholphin.ui.cards
 
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -100,6 +99,7 @@ fun DiscoverItemCard(
                         .fillMaxSize(),
             ) {
                 ItemCardImage(
+                    type = ItemCardImageType.from(item?.type),
                     imageUrl = item?.posterUrl,
                     name = item?.title,
                     showOverlay = false,
@@ -115,12 +115,9 @@ fun DiscoverItemCard(
                             .fillMaxSize(),
                 )
                 if (progressPercent != null) {
-                    ItemCardImageOverlay(
-                        favorite = false,
-                        watched = false,
-                        unwatchedCount = 0,
-                        watchedPercent = progressPercent.coerceIn(1.0, 99.0),
-                        numberOfVersions = -1,
+                    PlayedPercentBar(
+                        percent = progressPercent.coerceIn(1.0, 99.0),
+                        modifier = Modifier.align(Alignment.BottomStart),
                     )
                 }
                 when (item?.availability) {
@@ -140,8 +137,7 @@ fun DiscoverItemCard(
                     }
 
                     SeerrAvailability.BLOCKLISTED -> {
-                        // TODO handle block listed
-//                        BlocklistedIndicator(Modifier.align(Alignment.TopEnd))
+                        BlocklistedIndicator(Modifier.align(Alignment.TopEnd))
                     }
 
                     SeerrAvailability.UNKNOWN,

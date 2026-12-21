@@ -21,6 +21,8 @@ import com.github.damontecres.wholphin.data.model.SeriesTrackChoice
 import com.github.damontecres.wholphin.preferences.AppPreference
 import com.github.damontecres.wholphin.preferences.GooseFlixDefaults
 import com.github.damontecres.wholphin.preferences.AppPreferences
+import com.github.damontecres.wholphin.preferences.CardInterfacePreferences
+import com.github.damontecres.wholphin.preferences.CardPreferences
 import com.github.damontecres.wholphin.preferences.DisplayToggle
 import com.github.damontecres.wholphin.preferences.ExperimentalPreference
 import com.github.damontecres.wholphin.preferences.HdrOverrideMode
@@ -534,6 +536,36 @@ class AppUpgradeHandler
                 appPreferences.updateData {
                     if (it.playbackPreferences.maxBitrate == AppPreference.UPSTREAM_DEFAULT_BITRATE) {
                         it.updatePlaybackPreferences { maxBitrate = GooseFlixDefaults.MAX_BITRATE }
+                    } else {
+                        it
+                    }
+                }
+            }
+
+            // Fork: upstream gates CardInterfacePreferences defaults on previous <= 1.1.2-23-g0,
+            // which GooseFlix builds (v1.1.2-136+) already exceed. Also populate defaults once
+            // whenever the new proto message hasn't been stored yet so upgrading TVs keep indicators on.
+            val beforeCardPrefs = previous.isEqualOrBefore(Version.fromString("1.1.2-23-g0"))
+            if (beforeCardPrefs ||
+                (BuildConfig.GOOSEFLIX && appPreferences.data.firstOrNull()?.interfacePreferences?.hasCardInterfacePreferences() != true)
+            ) {
+                appPreferences.updateData {
+                    if (beforeCardPrefs || !it.interfacePreferences.hasCardInterfacePreferences()) {
+                        it.updateInterfacePreferences {
+                            cardInterfacePreferences =
+                                CardInterfacePreferences
+                                    .newBuilder()
+                                    .apply {
+                                        clearWatchedIndicator()
+                                        addAllWatchedIndicator(CardPreferences.ShowWatchIndicator.defaultValue)
+                                        addAllWatchedProgress(CardPreferences.ShowWatchProgress.defaultValue)
+                                        favoriteIndicator = CardPreferences.ShowFavoritesIndicator.defaultValue
+                                        unwatchedCount = CardPreferences.ShowUnwatchedCount.defaultValue
+                                        episodeEpisodeNumber = CardPreferences.ShowEpisodeNumber.defaultValue
+                                        episodeSeasonNumber = CardPreferences.ShowSeasonNumber.defaultValue
+                                        versionsIndicator = CardPreferences.ShowVersions.defaultValue
+                                    }.build()
+                        }
                     } else {
                         it
                     }
