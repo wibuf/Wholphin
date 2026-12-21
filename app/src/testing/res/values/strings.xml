@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+        Gooseflix (Testing) side-by-side flavor (GooseFlix #1817).
+        Installs alongside production GooseFlix (.fork / bot.grit.gooseflix) under ".testing"
+        with a distinct launcher name and high-contrast TESTING banner/icon.
+    -->
+    <string name="app_name" translatable="false">Gooseflix (Testing)</string>
+    <string name="app_name_long" translatable="false">Gooseflix (Testing)</string>
+    <string name="display_preset_default">GooseFlix Default</string>
+    <string name="display_preset_compact">GooseFlix Compact</string>
+    <string name="updated_toast">Gooseflix (Testing) updated to %s</string>
+    <string name="mdblist_requires_plugin">From MDBList, through the GooseFlix server plugin</string>
+</resources>

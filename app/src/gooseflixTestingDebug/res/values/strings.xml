@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+        Overrides src/debug/res/values/strings.xml ("Wholphin (Debug)") for testingDebug builds
+        so the launcher label is always "Gooseflix (Testing)".
+    -->
+    <string name="app_name" translatable="false">Gooseflix (Testing)</string>
+    <string name="app_name_long" translatable="false">Gooseflix (Testing)</string>
+</resources>

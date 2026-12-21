@@ -925,6 +925,46 @@ sealed interface AppPreference<Pref, T> {
                 setter = { prefs, _ -> prefs },
             )
 
+        /** Fork (GooseFlix #1817): Phase 1 opt-in Direct TorBox VOD playback toggle (default OFF) */
+        val DirectTorBoxVodEnabled =
+            AppSwitchPreference<AppPreferences>(
+                title = R.string.direct_torbox_vod_title,
+                defaultValue = false,
+                getter = { it.playbackPreferences.directTorboxVodEnabled },
+                setter = { prefs, value ->
+                    prefs.updatePlaybackPreferences { directTorboxVodEnabled = value }
+                },
+                summary = R.string.direct_torbox_vod_summary,
+            )
+
+        /** Fork (GooseFlix #1817): configurable Scuffed base URL for Direct TorBox VOD */
+        val DirectTorBoxVodScuffedUrl =
+            object : AppStringPreference<AppPreferences>(
+                title = R.string.direct_torbox_vod_scuffed_url_title,
+                defaultValue =
+                    BuildConfig.SCUFFED_BASE_URL.ifBlank {
+                        com.github.damontecres.wholphin.services.directvod.GooseFlixDirectVodClient.DEFAULT_SCUFFED_BASE_URL
+                    },
+                getter = { prefs ->
+                    prefs.playbackPreferences.directTorboxVodScuffedUrl.ifBlank {
+                        BuildConfig.SCUFFED_BASE_URL.ifBlank {
+                            com.github.damontecres.wholphin.services.directvod.GooseFlixDirectVodClient.DEFAULT_SCUFFED_BASE_URL
+                        }
+                    }
+                },
+                setter = { prefs, value ->
+                    prefs.updatePlaybackPreferences { directTorboxVodScuffedUrl = value.trim() }
+                },
+                summary = null,
+            ) {
+                override fun summary(
+                    context: Context,
+                    value: String?,
+                ): String =
+                    value?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: context.getString(R.string.direct_torbox_vod_scuffed_url_summary)
+            }
+
         val SendAppLogs =
             AppClickablePreference<AppPreferences>(
                 title = R.string.send_app_logs,
@@ -1478,22 +1518,26 @@ val advancedPreferences =
             PreferenceGroup(
                 title = R.string.playback,
                 preferences =
-                    listOf(
-                        AppPreference.OneClickPause,
-                        AppPreference.ControllerTimeout,
-                        AppPreference.CinemaMode,
-                        AppPreference.GlobalContentScale,
-                        AppPreference.SkipSegments,
-                        AppPreference.DpadSeekModePref,
-                        AppPreference.SubtitlePreferredKeywords,
-                        AppPreference.SubtitleAvoidedKeywords,
-                        AppPreference.MaxResolutionPref,
-                        AppPreference.MaxBitrate,
-                        AppPreference.RefreshRateSwitching,
-                        AppPreference.ResolutionSwitching,
-                        AppPreference.TrailerApp,
-                        AppPreference.PlaybackDebugInfo,
-                    ),
+                    buildList {
+                        add(AppPreference.OneClickPause)
+                        add(AppPreference.ControllerTimeout)
+                        add(AppPreference.CinemaMode)
+                        add(AppPreference.GlobalContentScale)
+                        add(AppPreference.SkipSegments)
+                        add(AppPreference.DpadSeekModePref)
+                        add(AppPreference.SubtitlePreferredKeywords)
+                        add(AppPreference.SubtitleAvoidedKeywords)
+                        add(AppPreference.MaxResolutionPref)
+                        add(AppPreference.MaxBitrate)
+                        add(AppPreference.RefreshRateSwitching)
+                        add(AppPreference.ResolutionSwitching)
+                        add(AppPreference.TrailerApp)
+                        add(AppPreference.PlaybackDebugInfo)
+                        if (BuildConfig.GOOSEFLIX) {
+                            add(AppPreference.DirectTorBoxVodEnabled)
+                            add(AppPreference.DirectTorBoxVodScuffedUrl)
+                        }
+                    },
             ),
         )
         add(

@@ -122,6 +122,10 @@ message PlaybackPreferences {
   PassOutScope pass_out_scope = 502;
   // Hide the intro/recap/outro/preview/commercial stretches on the progress bar (shown by default)
   bool hide_segments_on_seek_bar = 503;
+  // GooseFlix #1817: Opt-in Phase 1 Direct TorBox VOD playback via Scuffed (default OFF)
+  bool direct_torbox_vod_enabled = 504;
+  // GooseFlix #1817: Configurable Scuffed base URL for Direct TorBox VOD (empty uses BuildConfig.SCUFFED_BASE_URL)
+  string direct_torbox_vod_scuffed_url = 505;
 }
 
 enum PassOutScope {

@@ -59,6 +59,8 @@ class AppPreferencesSerializer
                                 subtitlePreferredKeywords =
                                     AppPreference.SubtitlePreferredKeywords.defaultValue
                                 subtitleAvoidedKeywords = AppPreference.SubtitleAvoidedKeywords.defaultValue
+                                directTorboxVodEnabled = AppPreference.DirectTorBoxVodEnabled.defaultValue
+                                directTorboxVodScuffedUrl = AppPreference.DirectTorBoxVodScuffedUrl.defaultValue
 
                                 overrides =
                                     PlaybackOverrides

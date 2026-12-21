@@ -1140,4 +1140,8 @@
     <string name="direct_stream">Direct Stream</string>
     <string name="franchises">Franchises</string>
     <string name="home_row_new_items">%1$d new</string>
+    <string name="direct_torbox_vod_title">Direct TorBox VOD (Testing)</string>
+    <string name="direct_torbox_vod_summary">Opt-in Phase 1 direct TorBox CDN playback via Scuffed, with silent fallback to Jellyfin</string>
+    <string name="direct_torbox_vod_scuffed_url_title">Direct VOD Scuffed URL</string>
+    <string name="direct_torbox_vod_scuffed_url_summary">Base URL for Scuffed Direct VOD endpoints (leave blank for default)</string>
 </resources>

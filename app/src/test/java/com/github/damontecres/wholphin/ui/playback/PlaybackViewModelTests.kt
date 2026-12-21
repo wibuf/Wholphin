@@ -135,6 +135,7 @@ class PlaybackViewModelTests {
             musicService = mockMusicService,
             nextEpisodePreload = mockk(relaxed = true),
             skipOverridesService = mockk(relaxed = true),
+            directVodClient = mockk(relaxed = true),
             destination = destination,
         )
 

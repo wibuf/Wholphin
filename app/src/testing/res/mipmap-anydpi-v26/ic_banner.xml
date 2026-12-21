@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Gooseflix (Testing) side-by-side build only (GooseFlix #1817).
+    Fills the Android TV launcher tile directly with the high-contrast TESTING-badged banner.
+-->
+<bitmap xmlns:android="http://schemas.android.com/apk/res/android"
+    android:src="@mipmap/ic_banner_testing"
+    android:gravity="fill" />

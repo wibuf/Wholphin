@@ -144,6 +144,10 @@ configure<ApplicationExtension> {
         val backupServerUrl =
             if (forkBuild) providers.gradleProperty("forkBackupServerUrl").getOrElse("https://jellybean.grit.bot") else ""
         buildConfigField("String", "BACKUP_SERVER_URL", "\"$backupServerUrl\"")
+        // Fork: Scuffed base URL for Phase 1 Direct TorBox VOD & Scuffed-native APIs (GooseFlix #1817).
+        val scuffedBaseUrl =
+            if (forkBuild) providers.gradleProperty("forkScuffedBaseUrl").getOrElse("https://add.beefmc.com") else ""
+        buildConfigField("String", "SCUFFED_BASE_URL", "\"$scuffedBaseUrl\"")
     }
 
     signingConfigs {
@@ -250,6 +254,33 @@ configure<ApplicationExtension> {
             setFeatureFlag(featureCoreDownloads, true)
             buildConfigField("String", "BUNDLED_CORES", "\"\"")
         }
+        // Fork (GooseFlix #1817): side-by-side "Gooseflix (Testing)" APK for opt-in Phase 1 Direct
+        // TorBox VOD validation. Named "gooseflixTesting" because AGP forbids ProductFlavor names
+        // starting with "test". Installs alongside production GooseFlix under ".testing" with
+        // self-updating disabled so it never touches or gets overwritten by the prod TV feed.
+        create("gooseflixTesting") {
+            dimension = "version"
+            applicationIdSuffix = ".testing"
+            manifestPlaceholders += mapOf(featureLeanback to false)
+            setFeatureFlag(featureUpdate, false)
+            setFeatureFlag(featureDiscover, true)
+            setFeatureFlag(featureCoreDownloads, true)
+            buildConfigField("String", "BUNDLED_CORES", "\"\"")
+            buildConfigField("boolean", "GOOSEFLIX", "true")
+            buildConfigField("boolean", "SELF_UPDATE", "false")
+            val testingHomeServerUrl =
+                providers.gradleProperty("forkHomeServerUrl").getOrElse("https://jelly.grit.bot")
+            val testingSeerrProxyUrl =
+                providers.gradleProperty("forkSeerrProxyUrl").getOrElse("https://add.beefmc.com/api/gooseflix/seerr")
+            val testingBackupServerUrl =
+                providers.gradleProperty("forkBackupServerUrl").getOrElse("https://jellybean.grit.bot")
+            val testingScuffedBaseUrl =
+                providers.gradleProperty("forkScuffedBaseUrl").getOrElse("https://add.beefmc.com")
+            buildConfigField("String", "HOME_SERVER_URL", "\"$testingHomeServerUrl\"")
+            buildConfigField("String", "SEERR_PROXY_URL", "\"$testingSeerrProxyUrl\"")
+            buildConfigField("String", "BACKUP_SERVER_URL", "\"$testingBackupServerUrl\"")
+            buildConfigField("String", "SCUFFED_BASE_URL", "\"$testingScuffedBaseUrl\"")
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
@@ -302,6 +333,10 @@ configure<ApplicationExtension> {
         if (project.hasProperty("forkBuild")) {
             listOf("default", "appstore", "firetv").forEach { getByName(it) { res.srcDir("src/fork/res") } }
         }
+        // Fork (GooseFlix #1817): Gooseflix (Testing) badged artwork & strings
+        getByName("gooseflixTesting") {
+            res.srcDir("src/testing/res")
+        }
     }
 
     testOptions {
@@ -326,6 +361,12 @@ androidComponents {
         onVariants(selector().withFlavor("version" to "appstore").withBuildType("release")) { variant ->
             variant.applicationId.set("bot.grit.gooseflix")
         }
+    }
+    // Fork (GooseFlix #1817): keep the testing flavor's package ID ending cleanly in ".testing"
+    // for both gooseflixTestingDebug and gooseflixTestingRelease (never ".testing.debug" or
+    // ".testing.fork") so it installs side-by-side alongside production GooseFlix.
+    onVariants(selector().withFlavor("version" to "gooseflixTesting")) { variant ->
+        variant.applicationId.set("com.github.damontecres.wholphin.testing")
     }
     onVariants(selector().all()) { variant ->
         variant.outputs
