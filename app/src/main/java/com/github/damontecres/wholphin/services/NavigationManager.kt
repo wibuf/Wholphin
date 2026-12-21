@@ -62,6 +62,9 @@ class NavigationManager
          * Go all the way back to the home page, and reload it from scratch
          */
         fun reloadHome() {
+            if (com.github.damontecres.wholphin.BuildConfig.GOOSEFLIX) {
+                HomeCacheStore.requestForceRevalidate()
+            }
             goToHome()
             val id = (backStack[0] as Destination.Home).id + 1
             backStack[0] = Destination.Home(id)

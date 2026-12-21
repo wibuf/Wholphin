@@ -184,6 +184,7 @@ fun GamesHomeRow(
     ItemRow(
         title = row.title.getString(),
         items = row.games,
+        itemKey = { it.id },
         onClickItem = { _, game -> viewModel.open(row.libraryId, game) },
         onLongClickItem = { _, _ -> },
         modifier = modifier,

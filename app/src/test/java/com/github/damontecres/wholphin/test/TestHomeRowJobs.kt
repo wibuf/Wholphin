@@ -69,6 +69,7 @@ class TestHomeRowJobs {
     @Before
     fun setUp() {
         WholphinDispatchers.configure(dispatcher)
+        every { repository.current } returns MutableStateFlow(null)
         every { repository.currentUserDtoFlow } returns MutableStateFlow(null)
         every { settingsService.currentSettings } returns MutableStateFlow(HomePageResolvedSettings.EMPTY)
         coEvery { preferences.getCurrent() } returns UserPreferences(AppPreferences.getDefaultInstance(), null)
@@ -88,6 +89,7 @@ class TestHomeRowJobs {
                 userPreferencesService = preferences,
                 mediaManagementService = mockk(),
                 latestNextUpService = mockk(),
+                homeCacheStore = mockk(relaxed = true),
             )
     }
 

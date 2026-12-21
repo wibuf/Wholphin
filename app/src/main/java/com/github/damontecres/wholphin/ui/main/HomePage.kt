@@ -62,6 +62,7 @@ import com.github.damontecres.wholphin.data.model.QuickDetailsData
 import com.github.damontecres.wholphin.games.ui.GameHomeHeader
 import com.github.damontecres.wholphin.games.ui.GamesHomeRow
 import com.github.damontecres.wholphin.preferences.UserPreferences
+import com.github.damontecres.wholphin.services.HomeRowMerge
 import com.github.damontecres.wholphin.services.ResolvedPill
 import com.github.damontecres.wholphin.services.NewEpisodeSeries
 import com.github.damontecres.wholphin.ui.Cards
@@ -122,6 +123,9 @@ fun HomePage(
     val loading = state.loadingState
     val refreshing = state.refreshState
     val homeRows = state.homeRows
+    val rowKeys = state.rowKeys
+    val pendingUpdates = state.pendingUpdates
+    val isCachedSnapshot = state.isCachedSnapshot
 
     when (val state = loading) {
         is LoadingState.Error -> {
@@ -149,6 +153,7 @@ fun HomePage(
                         if (currentHomePrefs.clickToPlay &&
                             homeRows.getOrNull(clickedPosition.row)?.isContinueWatchingNextUp == true
                         ) {
+                            if (BuildConfig.GOOSEFLIX) viewModel.markWatchingRowsDirty()
                             viewModel.navigationManager.navigateTo(Destination.Playback(item))
                         } else {
                             viewModel.navigationManager.navigateTo(item.destination())
@@ -212,6 +217,7 @@ fun HomePage(
             val onClickPlay =
                 remember {
                     { _: RowColumn, item: BaseItem ->
+                        if (BuildConfig.GOOSEFLIX) viewModel.markWatchingRowsDirty()
                         viewModel.navigationManager.navigateTo(Destination.Playback(item))
                     }
                 }
@@ -239,6 +245,11 @@ fun HomePage(
                 onClickViewMore = onClickViewMore,
                 showQuickPills = true,
                 navLogEnabled = preferences.appPreferences.debugLogging,
+                rowKeys = rowKeys,
+                pendingUpdates = pendingUpdates,
+                isCachedSnapshot = isCachedSnapshot,
+                onRowFocusChanged = viewModel::onRowFocusChanged,
+                onCommitPendingRow = viewModel::commitPendingRow,
                 modifier = modifier,
             )
             overviewDialog?.let { info ->
@@ -301,6 +312,11 @@ fun HomePageContent(
     onClickViewMore: (RowColumn, HomeRowLoadingState.Success) -> Unit = { _, _ -> },
     showQuickPills: Boolean = false,
     navLogEnabled: Boolean = false,
+    rowKeys: List<String> = emptyList(),
+    pendingUpdates: Map<String, PendingRowUpdate> = emptyMap(),
+    isCachedSnapshot: Boolean = false,
+    onRowFocusChanged: (String?) -> Unit = {},
+    onCommitPendingRow: (String) -> Unit = {},
 ) {
     // Fork (GooseFlix #1421): an optional first row of one-press pills, for accounts that have them
     val pillsViewModel: QuickPillsViewModel? = if (showQuickPills) hiltViewModel() else null
@@ -340,12 +356,66 @@ fun HomePageContent(
             )
         }
 
-    val rowFocusRequesters = remember(homeRows.size) { List(homeRows.size) { FocusRequester() } }
+    val effectiveRowKeys =
+        remember(homeRows.size, rowKeys) {
+            if (rowKeys.size == homeRows.size) {
+                rowKeys
+            } else {
+                List(homeRows.size) { "row_$it" }
+            }
+        }
+    val focusRequesterCache = remember { mutableMapOf<String, FocusRequester>() }
+    val rowFocusRequesters =
+        remember(effectiveRowKeys) {
+            effectiveRowKeys.map { key ->
+                focusRequesterCache.getOrPut(key) { FocusRequester() }
+            }
+        }
+    var focusedRowKey by remember { mutableStateOf<String?>(null) }
+    var focusedItemKey by remember { mutableStateOf<Any?>(null) }
     var firstFocused by remember { mutableStateOf(false) }
 
     val currentPosition by rememberUpdatedState(position)
     val currentOnFocusPosition by rememberUpdatedState(onFocusPosition)
     val currentOnClickPlay by rememberUpdatedState(onClickPlay)
+    val currentOnRowFocusChanged by rememberUpdatedState(onRowFocusChanged)
+    val currentOnCommitPendingRow by rememberUpdatedState(onCommitPendingRow)
+    val removedRequests by com.github.damontecres.wholphin.services.MyRequests.removed.collectAsState()
+
+    // Fork: when a focused row updates (e.g. Continue Watching shrinks or empties after playback),
+    // keep focus on the same item key or cleanly step to the nearest non-empty row / Quick Pills
+    LaunchedEffect(homeRows, effectiveRowKeys, removedRequests) {
+        val activeRowKey = focusedRowKey ?: return@LaunchedEffect
+        val rowIndex = effectiveRowKeys.indexOf(activeRowKey)
+        val row = homeRows.getOrNull(rowIndex)
+        if (rowIndex < 0 || !HomeRowMerge.hasFocusableItems(row, removedRequests)) {
+            val fallbackIndex = HomeRowMerge.resolveFallbackRowIndex(homeRows, currentPosition.row, removedRequests)
+            if (fallbackIndex >= 0) {
+                val fallbackKey = effectiveRowKeys.getOrNull(fallbackIndex)
+                focusedRowKey = fallbackKey
+                focusedItemKey = null
+                currentOnFocusPosition(RowColumn(fallbackIndex, 0))
+                currentOnRowFocusChanged(fallbackKey)
+                rowFocusRequesters.getOrNull(fallbackIndex)?.tryRequestFocus()
+            } else if (pills.isNotEmpty()) {
+                focusedRowKey = null
+                focusedItemKey = null
+                currentOnRowFocusChanged(null)
+                pillsFocusRequester.tryRequestFocus()
+            }
+        } else if (row is HomeRowLoadingState.Success) {
+            val itemIds = row.items.map { it?.id }
+            val resolvedCol =
+                HomeRowMerge.resolveFocusedItemIndex(
+                    focusedItemKey = focusedItemKey,
+                    newItemKeys = itemIds,
+                    previousColumn = currentPosition.column,
+                )
+            if (resolvedCol >= 0 && (rowIndex != currentPosition.row || resolvedCol != currentPosition.column)) {
+                currentOnFocusPosition(RowColumn(rowIndex, resolvedCol))
+            }
+        }
+    }
 
     if (takeFocus) {
         LaunchedEffect(homeRows, pillsReady, pills.isNotEmpty()) {
@@ -419,7 +489,6 @@ fun HomePageContent(
                     }
                 }
             // Fork (GooseFlix #1636): a focused request gets its own header; requests aren't Jellyfin items
-            val removedRequests by com.github.damontecres.wholphin.services.MyRequests.removed.collectAsState()
             val focusedRequest =
                 remember(homeRows, position, removedRequests) {
                     (homeRows.getOrNull(position.row) as? HomeRowLoadingState.Requests)
@@ -472,6 +541,9 @@ fun HomePageContent(
                                 onFocusPill = {
                                     focusedPill = it
                                     lastFocusOnPills = true
+                                    focusedRowKey = null
+                                    focusedItemKey = null
+                                    currentOnRowFocusChanged(null)
                                     pillsViewModel?.onFocus(it)
                                 },
                                 onClickPill = { pillsViewModel?.onClick(it) },
@@ -483,13 +555,21 @@ fun HomePageContent(
                             )
                         }
                     }
-                    itemsIndexed(homeRows) { rowIndex, row ->
+                    itemsIndexed(
+                        items = homeRows,
+                        key = { index, _ -> effectiveRowKeys[index] },
+                    ) { rowIndex, row ->
+                        val rowKey = effectiveRowKeys[rowIndex]
                         val rowModifier =
                             Modifier
                                 .animateItem(placementSpec = null)
                                 .padding(bottom = 8.dp)
                                 .onFocusChanged {
-                                    if (it.hasFocus) lastFocusOnPills = false
+                                    if (it.hasFocus) {
+                                        lastFocusOnPills = false
+                                        focusedRowKey = rowKey
+                                        currentOnRowFocusChanged(rowKey)
+                                    }
                                     navLog.log("row $rowIndex hasFocus=${it.hasFocus}")
                                 }
                         CompositionLocalProvider(
@@ -554,9 +634,23 @@ fun HomePageContent(
                                 is HomeRowLoadingState.Success -> {
                                     if (row.items.isNotEmpty()) {
                                         val viewOptions = row.viewOptions
+                                        val pendingBadge =
+                                            pendingUpdates[rowKey]?.let { pending ->
+                                                stringResource(R.string.home_row_new_items, pending.prependedCount)
+                                            }
                                         ItemRow(
                                             title = row.title.getString(),
                                             items = row.items,
+                                            itemKey = { it.id },
+                                            animateItems = BuildConfig.GOOSEFLIX && !isCachedSnapshot,
+                                            titleBadge = pendingBadge,
+                                            isRowFocused = focusedRowKey == rowKey,
+                                            onLeftAtStart =
+                                                if (BuildConfig.GOOSEFLIX) {
+                                                    { currentOnCommitPendingRow(rowKey) }
+                                                } else {
+                                                    null
+                                                },
                                             onClickItem =
                                                 remember(rowIndex, onClickItem) {
                                                     { index, item ->
@@ -586,10 +680,12 @@ fun HomePageContent(
                                             horizontalPadding = viewOptions.spacing.dp,
                                             cardContent = { index, item, cardModifier, onClick, onLongClick ->
                                                 val onFocus =
-                                                    remember(rowIndex, index) {
+                                                    remember(rowIndex, index, rowKey, item?.id) {
                                                         { isFocused: Boolean ->
                                                             if (isFocused) navLog.log("card row=$rowIndex col=$index focused")
                                                             if (isFocused) {
+                                                                focusedRowKey = rowKey
+                                                                focusedItemKey = item?.id
                                                                 currentOnFocusPosition(
                                                                     RowColumn(
                                                                         rowIndex,
